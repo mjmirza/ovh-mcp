@@ -77,7 +77,7 @@ function clean(v: unknown, key = ""): unknown {
 }
 
 /** Cuts text to the shared tool-result cap, saying how to get the rest. */
-function capText(text: string, hint: string): string {
+export function capText(text: string, hint: string): string {
   return text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n... [truncated at ${MAX_CHARS} characters. ${hint}]` : text;
 }
 

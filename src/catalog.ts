@@ -108,3 +108,14 @@ export async function cloudPrices(cfg: OvhConfig, sub: string): Promise<{ prices
 
 /** Price in currency units for one catalog plan code, for example b3-8.consumption. */
 export const planPrice = (byPlanCode: Map<string, number>, code: string | undefined): number | undefined => (code ? money(byPlanCode.get(code)) : undefined);
+
+/** Every Public Cloud addon's first price, by plan code, for volumes and snapshots per GB-month. */
+export async function cloudAddonPrices(cfg: OvhConfig, sub: string): Promise<Map<string, number>> {
+  const c = await cached(cfg, "cloud", sub);
+  const out = new Map<string, number>();
+  for (const a of (c.addons ?? []) as Json[]) {
+    const v = money((a.pricings ?? [])[0]?.price);
+    if (v !== undefined) out.set(a.planCode, v);
+  }
+  return out;
+}

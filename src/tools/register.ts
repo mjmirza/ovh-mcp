@@ -7,6 +7,7 @@ import { registerReadTools } from "./reads.js";
 import { registerVpsOrderTools } from "./vps-order.js";
 import { registerWriteTools } from "./write.js";
 import { registerContributeTool } from "./contribute.js";
+import { registerInsightTools } from "./insight.js";
 
 export const isLean = (env: NodeJS.ProcessEnv = process.env): boolean => env.OVH_MCP_TOOLS === "lean";
 
@@ -15,5 +16,6 @@ export function registerAllTools(server: McpServer, cfg: OvhConfig, env: NodeJS.
   if (!isLean(env)) registerReadTools(server, cfg);
   registerVpsOrderTools(server, cfg);
   registerWriteTools(server, cfg);
+  registerInsightTools(server, cfg);
   registerContributeTool(server);
 }

@@ -1,0 +1,88 @@
+// The estate graph shared by the collector, the MCP summary, the audit and the web map.
+import type { AuditReport } from "./audit.js";
+
+export type NodeKind =
+  | "account"
+  | "project"
+  | "location"
+  | "vps"
+  | "instance"
+  | "dedicated"
+  | "volume"
+  | "snapshot"
+  | "ip"
+  | "vrack"
+  | "domain"
+  | "dns_zone";
+
+export interface MapNode {
+  id: string;
+  kind: NodeKind;
+  label: string;
+  /** Container this node sits in on the canvas. */
+  parent?: string;
+  /** A Public Cloud project name, or "Services" for VPS, dedicated, IPs and domains. */
+  project?: string;
+  account: string;
+  location?: string;
+  status?: string;
+  /** Estimated monthly price, net of VAT, in the account currency. null when unknown. */
+  monthly: number | null;
+  costNote?: string;
+  /** Things worth a look, in plain language. */
+  flags: Flag[];
+  details: Record<string, string | number | boolean | null>;
+}
+
+// waste: money spent on something unused. risk: something that can hurt you.
+// info: worth knowing, not necessarily wrong. monthly is only the money this flag is about.
+export interface Flag {
+  kind: "waste" | "risk" | "info";
+  /** Stable id of the check that raised it, for example "vps_no_backup". The audit keys fix steps on it. */
+  code?: string;
+  text: string;
+  monthly: number | null;
+}
+
+export interface MapEdge {
+  from: string;
+  to: string;
+  kind: "attached" | "routes" | "member" | "backs_up" | "hosts";
+}
+
+export interface Finding {
+  nodeId: string;
+  project?: string;
+  kind: Flag["kind"];
+  title: string;
+  monthly: number | null;
+}
+
+export interface ProjectTotal {
+  project: string;
+  account: string;
+  monthly: number;
+  resources: number;
+  error?: string;
+}
+
+export interface InfraGraph {
+  source: "live" | "sample";
+  generatedAt: string;
+  currency: string;
+  vatNote: string;
+  nodes: MapNode[];
+  edges: MapEdge[];
+  totals: {
+    monthly: number;
+    byProject: ProjectTotal[];
+    byKind: Array<{ kind: NodeKind; monthly: number; count: number }>;
+    topDrivers: Array<{ nodeId: string; label: string; kind: NodeKind; project?: string; monthly: number }>;
+    findings: Finding[];
+  };
+  caveats: string[];
+  /** The workspace this graph covers. Absent when every workspace was mapped together. */
+  workspace?: string;
+  /** Built on every map refresh, so the report is always there without a click. */
+  audit?: AuditReport;
+}
