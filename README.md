@@ -44,7 +44,7 @@ npx ovh-mcp map --demo --open
 
 About five minutes, and you need Node 18 or newer.
 
-1. **Make the keys.** Open [the key page for Europe](https://eu.api.ovh.com/createToken/?GET=/*&POST=/*&PUT=/*), sign in, give the app a name, pick how long the keys should last, and create them. The rights GET, POST and PUT on `/*` are already filled in. You get three values, an application key, an application secret and a consumer key.
+1. **Make the keys.** Open [the key page for Europe](https://eu.api.ovh.com/createToken/?GET=/*&POST=/*&PUT=/*), sign in, give the app a name, pick how long the keys should last, and create them. The rights GET, POST and PUT on `/*` are already filled in. You get three values, an application key, an application secret and a consumer key. Want a look-only key first? Use [the GET-only key page](https://eu.api.ovh.com/createToken/?GET=/*) instead, and every write will be refused by OVHcloud itself.
 2. **Connect your assistant.** Run the command below and paste the three values when asked. It checks them with OVHcloud and sets up Claude Desktop, Claude Code, Cursor, Windsurf or VS Code for you.
    ```
    npx ovh-mcp setup
@@ -61,13 +61,30 @@ This is built and maintained in the open, free for individuals and for organisat
 
 ## Validated live, not theorized
 
-Every read tool, every guard, and the setup and audit commands were run live against the real OVHcloud API on 29 November 2026. 43 live checks, 0 failures. A VPS-4 quote was built in a real cart and priced at 23.49 EUR a month without tax, 27.95 EUR with tax, and the order was then refused by the billed guard, as it should be. Nothing was ordered.
+Every read tool, every guard, and the setup and audit commands were run live against the real OVHcloud API on 29 November 2026. 57 live checks, 0 failures. A VPS-4 quote was built in a real cart and priced at 23.49 EUR a month without tax, 27.95 EUR with tax, and the order was then refused by the billed guard, as it should be. Nothing was ordered.
 
 | Checks run live | Failures | Offline checks | Surfaces read live |
 |---|---|---|---|
-| 43 | 0 | 330 | account, VPS, catalogs, dedicated, Public Cloud, SSH keys, IPs, vRack, domains, DNS, orders, bills, services, carts, v2 locations |
+| 57 | 0 | 466 | account, VPS, catalogs, dedicated, Public Cloud, SSH keys, IPs, vRack, domains, DNS, orders, bills, services, carts, v2 locations |
 
 The test account holds no running services, so the live run proves every read, every refusal and the price path, while the map, audit and spend views on a full estate are proven offline against a mocked OVHcloud. Run it yourself with `npm run validate:live`, which reads `~/.ovh.conf` and never orders anything.
+
+## Pioneering, what no other OVH MCP does
+
+Checked against every OVHcloud MCP server we could find on 29 November 2026, 17 in all including OVHcloud's own. The survey, with a source link per server and the tool counts read from each server's code, is in [docs/research/competitors-2026-11-29.md](docs/research/competitors-2026-11-29.md). Each claim below names the test that proves it.
+
+| What | Why it matters | Proven by |
+|---|---|---|
+| A real price before any order, then an order locked to that price | `vps_quote` reads a cart's checkout price without ordering; `vps_order` refuses if the price moved, including while you were deciding | `test/safety-guards.ts` "a changed price is refused", `test/superpowers.ts` "vps_order rechecks the price after the person answers" |
+| A second human yes through MCP elicitation for billed actions | The question goes to you, not the model, and a decline sends nothing. It is added on top of `confirm`, never instead of it | `test/superpowers.ts` "elicitation decline refuses the billed action", "elicitation never replaces confirm" |
+| DNS as a plan, then apply | A dry run with a `plan_id`, a refusal if the zone moved, idempotent re-runs, a failed read stops the plan | `test/superpowers.ts` "dns_apply refuses when the zone changed since the plan", "a failed record read stops dns_apply before any write" |
+| What a termination would remove, before you ask for one | `termination_preview` lists what is lost and kept, the commitment, and whether the key may do it | `test/live-validate.ts`, run live |
+| Bill spikes against your own history | `cost_anomalies` compares each month with the three before, and says when a bill could not be read | `test/superpowers.ts` "anomaly", "cost_anomalies says when bills could not be read" |
+| Backup coverage across VPS, instances and volumes | Only finished snapshots count, and anything unreadable is "unknown", never "unprotected" | `test/superpowers.ts` "a snapshot of web2 never protects web", "unreadable backup state is unknown" |
+| VPS prices across OVHcloud subsidiaries, and stock across every plan in one call | Compare FR, DE, GB and more side by side, see where a plan is in stock | `test/superpowers.ts` "price compare", "stock watch" |
+| An estate map with a monthly cost on every card, and a scored audit | One local page, read-only, plus fix steps per finding | `test/map.ts`, `test/audit.ts` |
+
+Other OVH servers do have DNS writes, renewals, stock watching for dedicated servers, resources and prompts, or tool annotations. Those are listed under [where the others are ahead or level](#where-the-others-are-ahead-or-level), so nothing above is claimed twice.
 
 ## Watch it work
 
@@ -79,25 +96,81 @@ The test account holds no running services, so the live run proves every read, e
 
 ![ovh-mcp audit on the sample estate](https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/terminal/audit.png)
 
-## Set up in one command
+## Set up in one command, step by step
 
-If you have Node, this is the whole setup.
+If you have Node, `npx ovh-mcp setup` is the whole setup. It asks which OVHcloud region your account lives in (Europe, Canada, or the US), then for your application key, application secret and consumer key. It checks them against the live API, shows their rights and expiry, warns if they expire within a week, wires Claude Desktop, Claude Code, Cursor, Windsurf or VS Code, backs up any existing config first, and finishes with a first audit.
+
+Below, each command and the output it really prints. The pictures are generated by `scripts/capture-steps.ts`, which installs the packed package into a throwaway `_npx` folder exactly as `npx` would, and runs every command with demo keys, a throwaway home folder and, for doctor, a mocked OVHcloud. No real account, key, email or ID appears in any image.
+
+**1. Check that it runs.** `npx` downloads the package the first time and prints the version. Nothing is installed globally.
 
 ```
-npx ovh-mcp setup
+npx ovh-mcp version
 ```
 
-It asks which OVHcloud region your account lives in (Europe, Canada, or the US), then for your application key, application secret and consumer key. It checks them against the live API on the spot, shows which rights they carry and when they expire, and warns you if they expire within a week or cannot read the parts of the API this server uses. Then it writes the config for whichever assistant you use. It detects and wires Claude Desktop, Claude Code, Cursor, Windsurf, and VS Code, backs up any existing config first, and finishes with a first audit of your account.
+![Check that it runs](https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/terminal/steps/01-version.png)
 
-No keys yet? The wizard links the key page for your region with the rights already filled in. Read-only use needs only GET. Ordering and power actions need POST and PUT. Leave DELETE off unless you want quote carts cleaned up, the audit flags DELETE rights so you notice them.
+**2. See every setup option.** The help lists the interactive path, the copy-by-hand path and the scripted path for CI.
 
-Check it anytime.
+```
+npx ovh-mcp setup --help
+```
+
+![See every setup option](https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/terminal/steps/02-setup-help.png)
+
+**3. Or print the block for any client.** Placeholders only, so it is safe to share. This is what `npx ovh-mcp setup` writes for you, with your real keys, when you run it interactively.
+
+```
+npx ovh-mcp setup --print --client claude-code
+```
+
+![Or print the block for any client](https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/terminal/steps/03-setup-print.png)
+
+**4. Check that the keys work.** One free read per connected app. It writes nothing and says in one line what to fix.
 
 ```
 npx ovh-mcp doctor
 ```
 
-Doctor checks the keys saved in each connected assistant against the live API, one free read request each, and says in one line what to fix. It writes nothing. Run setup again at any time to replace the keys, the previous config is kept as a `.bak` file.
+![Check that the keys work](https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/terminal/steps/04-doctor.png)
+
+**5. Run your first audit.** Shown on the labelled sample estate. Without `--demo` it audits your own account.
+
+```
+npx ovh-mcp audit --demo
+```
+
+![Run your first audit](https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/terminal/steps/05-audit-demo.png)
+
+**6. Open the map.** A local, read-only page on 127.0.0.1. Add `--open` to open the browser.
+
+```
+npx ovh-mcp map --demo
+```
+
+![Open the map](https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/terminal/steps/06-map-demo.png)
+
+**7. Add client accounts, optional.** One workspace per client, imported from a CSV. Add `--verify` to check each set of keys live.
+
+```
+npx ovh-mcp accounts import clients.csv
+```
+
+![Add client accounts, optional](https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/terminal/steps/07-accounts-import.png)
+
+**8. List the workspaces.** Keys are masked. Every tool and the map take a workspace argument.
+
+```
+npx ovh-mcp accounts list
+```
+
+![List the workspaces](https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/terminal/steps/08-accounts-list.png)
+
+**9. What your assistant receives.** Every tool carries MCP safety hints, so a client knows which ones only read and which can change or delete.
+
+![What your assistant receives](https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/terminal/steps/09-tools-in-client.png)
+
+No keys yet? The wizard links the key page for your region with the rights already filled in. Read-only use needs only GET. Ordering and power actions need POST and PUT. Leave DELETE off unless you want quote carts cleaned up or DNS records removed. The audit flags DELETE rights so you notice them. Run setup again at any time to replace the keys, the previous config is kept as a `.bak` file.
 
 ### Where your keys are stored
 
@@ -160,12 +233,16 @@ The single most important promise. **Reading and listing are always free, and th
 | Account | who you are, the rights and expiry of your keys | `ovh_account` |
 | VPS | list, details, catalog and prices, datacenters with stock, backups and snapshots, power, rebuild, snapshot, upgrade quotes and upgrades, quote then order | `vps_list`, `vps_get`, `vps_catalog`, `vps_datacenters`, `vps_backup_info`, `vps_power`, `vps_images`, `vps_rebuild`, `vps_snapshot`, `vps_upgrade_quote`, `vps_upgrade`, `vps_quote`, `vps_order` |
 | Public Cloud | projects, instances, flavors with prices, regions, images, create and delete instances | `cloud_projects`, `cloud_instances`, `cloud_flavors`, `cloud_regions`, `cloud_images`, `cloud_create_instance`, `cloud_delete_instance` |
-| Dedicated servers | list and details | `dedicated_servers` |
-| Network | IP blocks and where they are routed, vRacks and their members | `ip_list`, `vrack_list` |
-| Domains and DNS | domains, zones, records | `domains`, `dns_records` |
+| Public Cloud, beyond compute | Managed Kubernetes and node pools, managed databases, block volumes and snapshots, private networks and floating IPs, load balancers, Object Storage buckets, quotas with headroom, instance power and snapshots | `cloud_kube`, `cloud_databases`, `cloud_volumes`, `cloud_networks`, `cloud_loadbalancers`, `cloud_storage`, `cloud_quota`, `cloud_instance_power`, `cloud_snapshot` |
+| Dedicated servers | list and details, reboot | `dedicated_servers`, `dedicated_reboot` |
+| Network | IP blocks and where they are routed, reverse DNS, vRacks and their members | `ip_list`, `ip_reverse`, `vrack_list` |
+| Domains and DNS | domains, zones, records, and changes as a dry-run plan then apply | `domains`, `dns_records`, `dns_plan`, `dns_apply` |
+| Identity | IAM v2 policies, resources and resource groups | `iam` |
 | Billing | orders, bills, services with renewal dates, what a termination would remove, quote cart cleanup | `billing`, `termination_preview`, `cart_cleanup` |
 | Everything else | any v1 or v2 endpoint, with the same guards | `ovh_request` |
 | Insight | the estate map, the audit, spend history | `infra_map`, `infra_audit`, `spend_history` |
+| FinOps | end-of-month forecast from OVHcloud's own usage data, bill spikes, renewals and expiries at risk, VPS prices across subsidiaries, VPS stock across every plan, backup coverage | `cost_forecast`, `cost_anomalies`, `renewals`, `vps_price_compare`, `vps_stock_watch`, `backups_overview` |
+| Finding your way | search the tools by intent, search the official API schema before an `ovh_request` | `tool_search`, `api_lookup` |
 
 Both API generations are reachable. The typed tools use v1, where most products live, and `ovh_request` takes `api: "v2"` for the newer v2 API, for example `/location`. A gap is one `contribute_or_report` call away from an issue.
 
@@ -254,7 +331,7 @@ From your AI, the read-only `spend_history` tool returns the same figures. The s
 
 Every answer is shaped to cost your AI as few tokens as possible. OVHcloud list endpoints return only ids, so the list tools fetch the details for you with a cap and bounded parallel requests, then return a compact view where nested objects collapse to their name, empty fields are dropped, and JSON is not indented. Pass `verbose: true` whenever you need everything.
 
-The tool list itself costs tokens in every conversation. The full list has 35 tools in 26,786 characters, about 6,700 tokens. Set `OVH_MCP_TOOLS=lean` to keep 17 tools in 15,369 characters, about 3,800 tokens. Lean drops the typed read shortcuts, and `ovh_request` with GET reads the same data. A test in CI fails if the tool list or the common answers grow past their budget.
+The tool list itself costs tokens in every conversation. The full list has 57 tools in 51,209 characters, about 12,800 tokens, including MCP safety hints on every tool. Set `OVH_MCP_TOOLS=lean` to keep 19 tools in 18,675 characters, about 4,700 tokens. Lean keeps the guarded order and delete paths, `ovh_request`, the insight tools, `tool_search` and `api_lookup`, and drops the typed read shortcuts, which `ovh_request` with GET replaces. A test in CI fails if the tool list or the common answers grow past their budget.
 
 ## Cost safety, the part you actually worry about
 
@@ -265,8 +342,10 @@ A wrong API call should never cost you money you did not intend. This tool is bu
 - Anything that orders or bills, a VPS order, an upgrade, a new instance, a raw checkout through `ovh_request`, is blocked until you set `OVH_MCP_ALLOW_BILLED=1`. Even then each call needs an explicit confirm.
 - `vps_order` takes the `expected_total` from the quote and checks the cart price again right before ordering. If the price moved, it refuses and shows you the new one.
 - Actions that interrupt a running machine, such as reboot, stop, rebuild, or deleting an instance, need an explicit confirm. `termination_preview` lists what a termination would remove before you ask for one.
+- When your assistant supports MCP elicitation, a billed action also asks you directly, outside the model, with the price in the question. It never replaces `confirm`. A decline sends nothing. `vps_order` reads the price again after you answer, because you may answer minutes later.
+- DNS changes are a plan first. `dns_plan` shows every create, update and delete with a `plan_id`, changes nothing, and `dns_apply` refuses if the zone moved since that plan. Running it twice changes nothing the second time.
 - `OVH_MCP_READONLY=1` turns every write off, for a pure look-only setup.
-- Errors come back with the OVHcloud query id, so support can trace any call.
+- Errors come back with the OVHcloud query id, so support can trace any call, plus a stable code and one next step, for example `[OVH_FORBIDDEN] The credential lacks this right.`
 
 ## Quick start
 
@@ -286,6 +365,16 @@ claude mcp add ovh \
 ```
 
 Use `ovh-ca` or `ovh-us` for accounts in those regions. Already have `~/.ovh.conf`? Then the keys can stay there and the command needs no `-e` flags at all.
+
+### Connect over HTTP instead of stdio
+
+Some clients connect to a URL rather than launching a command. `serve` runs the same server over Streamable HTTP on 127.0.0.1 only.
+
+```
+OVH_MCP_HTTP_TOKEN=$(openssl rand -hex 24) npx ovh-mcp serve --port 43411
+```
+
+Point the client at `http://127.0.0.1:43411/mcp` with the header `Authorization: Bearer <that token>`. Without `OVH_MCP_HTTP_TOKEN` a random token is printed at start. A token under 24 characters is refused. Requests with another Host header are refused, which blocks DNS rebinding from a web page.
 
 ### Installing from GitHub Packages instead of npm
 
@@ -353,20 +442,88 @@ To see what any endpoint does before you ask your assistant to call it, the publ
 
 ![The public OVHcloud API console](https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/setup/02-api-console.png)
 
-## What is tested, and how this compares
+## How this compares, in depth
 
-330 offline checks run on every push, against a mocked OVHcloud. They cover request signing and clock sync, every safety guard, the API shapes the tools expect, the token budget, the setup wizard including Ctrl+C and a closed terminal, workspaces, the map and its local server, the audit, spend history, and the command line. 43 live checks cover the real API, as described above.
+### What is tested
 
-OVHcloud now runs an official MCP server of its own. It is remote, uses OAuth2 with OVHcloud IAM, and its page lists instances, storage, network, containers and databases, marked as beta at the time of writing. If that fits you, use it. This project is the local option.
+The offline suite runs on every push against a mocked OVHcloud. It covers request signing and clock sync, every safety guard, the request bodies against the official schema, the token budget, setup including Ctrl+C and a closed terminal, workspaces, the map and its server, the audit, spend history, the newer tools, MCP elicitation, structured output, resources, prompts, completions, the HTTP transport, and the command line. The live run, described above, covers the real API.
 
-| Project | Runs | Notable focus |
+### The matrix
+
+Every row was read on 29 November 2026. Tool counts come from each server's code, not its README. OVHcloud's server is closed source, so its count comes from its public tool catalog. Full detail and a link per row in [docs/research/competitors-2026-11-29.md](docs/research/competitors-2026-11-29.md).
+
+| Server | Tools | Runs as | Auth | Covers | Guard on billed or destructive calls | Price before ordering | Test files |
+|---|---|---|---|---|---|---|---|
+| **ovh-mcp** (this) | 57, lean 19 | local stdio, or loopback HTTP with a token | API keys | VPS, Public Cloud incl. Kubernetes, databases, storage, networks, LB, dedicated, IP, vRack, domains, DNS, IAM, billing, plus any v1 or v2 path | read-only mode, billed opt-in, confirm, elicitation, price lock | yes | 14 |
+| [OVHcloud official](https://www.ovhcloud.com/en/public-cloud/mcp-server/) | 3,285 in 78 sections | remote HTTP | OAuth2 with OVHcloud IAM | nearly the whole v1 and v2 API | IAM scoping, no documented confirm or read-only mode | not in its catalog | closed |
+| [davidlandais/ovh-api-mcp](https://github.com/davidlandais/ovh-api-mcp) | 2 (search, execute) | stdio, HTTP | keys or OAuth2 | the whole API through sandboxed JavaScript | calls checked against the spec, no confirm step | no | inline Rust tests |
+| [hlebtkachenko/ovhcloud-mcp](https://github.com/hlebtkachenko/ovhcloud-mcp) | 27 | stdio | keys or OAuth2 | VPS, domains, DNS, billing, SSH, API explorer | annotations only | no | 3 |
+| [@aidalinfo/ovhcloud-mcp](https://www.npmjs.com/package/@aidalinfo/ovhcloud-mcp) | 35 | stdio | keys or OAuth2 | the above plus read-only Public Cloud | annotations only | no | none shipped |
+| [mgcrea/mcp-ovh](https://github.com/mgcrea/mcp-ovh) | 36 | stdio | keys or OAuth2 | Object Storage, S3 credentials, storage users and policy | read-only by default, confirm on destructive | no | 8 |
+| [runitsolutions/mcp-server-ovh](https://github.com/runitsolutions/mcp-server-ovh) | 38 | stdio | keys or OAuth2 | DNS, email, domains, bills, orders, LB, SSL, logs | none found | no | 2 |
+| [macscripter/OVH-MCP](https://github.com/macscripter/OVH-MCP) | 25 OVH of 91 | stdio or HTTP | keys | Managed Kubernetes, DNS, registry | write switch, two-phase confirm, audit log | no | 9 |
+| [ElleryHe/OVH-Nexus](https://github.com/ElleryHe/OVH-Nexus) | 21 | HTTP in a console | console login | dedicated, VPS, stock, unpaid orders, renewals | unpaid orders only, redaction, audit | no | 14 |
+| [zb-ss/servonaut](https://github.com/zb-ss/servonaut) | 12 OVH of about 91 | stdio | keys | instances, DNS, firewall, billing | guard tiers, confirmation prompt | no | many, across the project |
+| [lma-gthb/ovh-mcp](https://github.com/lma-gthb/ovh-mcp) | 12 | SSE | keys | VPS, domains | none found | no | 9 |
+| [GuiF008/mcp-ovh-webhosting](https://github.com/GuiF008/mcp-ovh-webhosting) | 14 | stdio | keys or OAuth2 | Web Hosting | writes off by default, audit log | no | 4 |
+| [caco26i/mcp-server-ovh](https://github.com/caco26i/mcp-server-ovh) | 6 | stdio | keys or OAuth2 | account, bills, raw | none found | no | 2 |
+
+Smaller or narrow servers in the survey: an iKVM screenshot server, an Exchange mailbox server, a go-live approval server, a read-only multi-cloud cost server, and three empty repositories. They are in the survey file.
+
+### Safety
+
+The question is what stops a model from spending money or deleting something by mistake. Here four layers stack, each tested. `OVH_MCP_READONLY=1` refuses every write. Billed writes stay off until `OVH_MCP_ALLOW_BILLED=1`. Each billed or destructive call needs `confirm: true`. When the client supports elicitation, a billed call also asks you directly. The guard matches paths after decoding, so `%63heckout` or `/x/../order` cannot slip past it. mgcrea, macscripter and GuiF008 also keep writes off by default, which is a good design. OVHcloud's server relies on IAM scoping, so a key that may order can order.
+
+### Coverage
+
+OVHcloud's own server is far broader. 3,285 tools, including email, web hosting, AI, logs, telephony and VMware, none of which have typed tools here. `ovh_request` reaches every v1 and v2 path under the same guards, and `api_lookup` finds the path and body fields first, so nothing is out of reach, but the typed tools here cover the infrastructure and money side, not every product.
+
+### Token cost
+
+A tool list is paid for in every conversation. OVHcloud splits its catalog into 78 separate MCP addresses so a client loads one section at a time. davidlandais keeps it to two tools and lets the model write code. Here the full list is about 12,800 tokens and lean mode about 4,700, with answers compacted by default and a CI test that fails on growth.
+
+### Offline and without an account
+
+Public catalogs and prices, `vps_price_compare`, `api_lookup`, and the demo map and audit need no keys. That makes the first look free, and lets CI test everything without a live account.
+
+### Many accounts
+
+Workspaces hold one or more OVHcloud accounts each, for example one per client, and the map, audit and spend views take a workspace. OVHcloud's server works per signed-in identity.
+
+### Auditability
+
+Every error carries the OVHcloud query id. Every billed and destructive tool says so in its MCP annotations, so a client can show it before running it. macscripter, GuiF008 and OVH-Nexus keep a write audit log readable through a tool, which this project does not have yet.
+
+### Where the others are ahead or level
+
+- **Breadth.** OVHcloud's server has typed tools for nearly every product.
+- **Login.** OVHcloud's server uses OAuth2 in the browser, so no keys sit on disk. Six servers accept OAuth2 service accounts. This project takes API keys only.
+- **Remote.** OVHcloud's server is hosted. This project runs on your machine, over stdio or loopback HTTP.
+- **Code mode.** davidlandais runs model-written JavaScript in a sandbox against the full API.
+- **SSH.** hlebtkachenko, lma-gthb and servonaut run commands on a VPS over SSH. This project does not.
+- **Write audit log and data redaction.** macscripter, GuiF008 and OVH-Nexus log writes, and OVH-Nexus redacts personal data before it reaches the model.
+- **Known limits here.** Write tools act on the account in the MCP config, while workspaces scope the map, audit and spend views. `ovh_request` returns profile fields such as email unfiltered. Both are tracked in [docs/research/persona-review.md](docs/research/persona-review.md).
+- **Level.** DNS writes (hlebtkachenko, runitsolutions, macscripter), renewals (OVH-Nexus), stock watching for dedicated servers (OVH-Nexus), resources and prompts (macscripter), tool annotations (hlebtkachenko, aidalinfo).
+
+If one of these matters to you, that is a great pull request. See below.
+
+## MCP features used, and which spec
+
+The server is built on the TypeScript SDK 1.32.2, which implements MCP spec version 2025-11-25. A newer spec, 2026-07-28, changes the handshake and elicitation; this project has not moved to it yet. Every feature below is used and tested here, not just listed.
+
+| Feature | Where | Test |
 |---|---|---|
-| this project, ovh-mcp | locally over stdio, API keys | VPS, Public Cloud, dedicated, IPs, vRack, domains, billing, quote then order with a price check, map, audit, spend history |
-| [OVHcloud MCP server](https://www.ovhcloud.com/en/public-cloud/mcp-server/) | remote, OAuth2 | instances, storage, network, containers, databases, official, beta |
-| [hlebtkachenko/ovhcloud-mcp](https://github.com/hlebtkachenko/ovhcloud-mcp) | locally | VPS, domains, DNS, billing, SSH, API explorer |
-| [lma-gthb/ovh-mcp](https://github.com/lma-gthb/ovh-mcp) | locally | resource management |
+| Tool annotations, readOnlyHint, destructiveHint, idempotentHint, openWorldHint | every tool, from one table that fails registration if a tool is missing | `test/superpowers.ts` "every one of 57 tools has annotations" |
+| Structured output with outputSchema | `cost_forecast`, `renewals` | "cost_forecast returns structured content" |
+| Resources and a resource template | `ovh://guide/safety`, `ovh://catalog/vps/{subsidiary}` | "the VPS template reads the public catalog" |
+| Prompts | `provision_vps`, `monthly_cost_review`, `dns_change` | "three prompts" |
+| Completions | the subsidiary argument of the template and of `provision_vps` | "subsidiary completion suggests DE" |
+| Elicitation | billed actions, as a second yes | "elicitation decline refuses the billed action" |
+| Progress notifications | `vps_stock_watch` | "vps_stock_watch reports progress" |
+| Streamable HTTP transport | `npx ovh-mcp serve`, loopback, bearer token, DNS rebinding protection | `test/http-transport.ts` |
+| Pagination | v2 lists through `ovh_request` with `all_pages` | `test/http.ts` |
 
-If another project covers something this one does not, that is a great pull request. See below.
+Not used yet. OAuth for the HTTP transport, sampling, roots, logging notifications and cancellation hooks.
 
 ## Why this instead of building your own
 
