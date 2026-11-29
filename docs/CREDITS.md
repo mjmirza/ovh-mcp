@@ -37,7 +37,7 @@ project claims no rights to them.
 ## Upstream sources this project learned from
 
 - OVHcloud API documentation and console, https://api.ovh.com and https://eu.api.ovh.com/console/
-- The official OVHcloud API clients for signing rules, https://github.com/ovh/python-ovh (BSD-3-Clause)
+- The official OVHcloud API clients for signing rules, https://github.com/ovh/python-ovh (BSD-style licence)
 - hetzner-mcp by the same author, for the setup, map, audit, and spend design.
 
 ## Contributors
