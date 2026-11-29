@@ -33,9 +33,9 @@ const fullChars = JSON.stringify(tools).length;
 const leanChars = JSON.stringify(lean).length;
 process.stdout.write(`tools=${tools.length} list=${fullChars} chars (about ${Math.round(fullChars / 4)} tokens). lean: tools=${lean.length} list=${leanChars} chars\n`);
 // Budgets sit just above the measured size, so growth fails here first. Lower them, never raise casually.
-assert("full tool list stays under 24800 chars", fullChars < 24800);
-assert("lean tool list stays under 13300 chars", leanChars < 13300);
-assert("lean keeps request, quote, order and the guarded writes", ["ovh_request", "vps_quote", "vps_order", "cloud_create_instance", "cloud_delete_instance", "contribute_or_report"].every((n) => lean.some((t) => t.name === n)));
+assert("full tool list stays under 27000 chars", fullChars < 27000);
+assert("lean tool list stays under 15600 chars", leanChars < 15600);
+assert("lean keeps request, quote, order, the guarded writes and the insight tools", ["ovh_request", "vps_quote", "vps_order", "cloud_create_instance", "cloud_delete_instance", "contribute_or_report", "infra_map", "infra_audit", "spend_history"].every((n) => lean.some((t) => t.name === n)));
 assert("lean drops the typed read shortcuts", !lean.some((t) => t.name === "vps_list"));
 assert("no tool repeats its name as its title", tools.every((t) => t.title !== t.name));
 assert("every tool has a description", tools.every((t) => (t.description ?? "").length > 20));
