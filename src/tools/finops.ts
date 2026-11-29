@@ -121,6 +121,7 @@ interface Protection {
 
 const forecastShape = {
   currency: z.string(),
+  partial: z.boolean().optional(),
   accountForecast: z.number().optional(),
   projects: z.array(z.object({ project: z.string(), current: z.number().optional(), forecast: z.number().optional(), credits: z.number().optional() })),
   topFamilies: z.array(z.object({ family: z.string(), forecast: z.number() })),
@@ -165,6 +166,8 @@ export function registerFinopsTools(server: McpServer, cfg: OvhConfig): void {
       }
       accountForecast = round(sum);
     } else notes.push("No account consumption forecast. The credential may lack GET /me/consumption/usage/forecast.");
+    const unread = !Array.isArray(ids);
+    if (unread) notes.push("The Public Cloud project list could not be read, so project forecasts are missing, not zero.");
     const projects = await Promise.all(((ids ?? []) as string[]).slice(0, 20).map(async (p) => {
       const [cur, fc] = await Promise.all([maybe(get(cfg, `/cloud/project/${seg(p)}/usage/current`)), maybe(get(cfg, `/cloud/project/${seg(p)}/usage/forecast`))]);
       if (fc?.totalPrice?.currencyCode) currency = fc.totalPrice.currencyCode;
@@ -176,7 +179,7 @@ export function registerFinopsTools(server: McpServer, cfg: OvhConfig): void {
     }));
     const topFamilies = [...fam.entries()].map(([family, v]) => ({ family, forecast: round(v) })).sort((x, y) => y.forecast - x.forecast).slice(0, 8);
     notes.push("Forecasts come from OVHcloud and are net of VAT. Monthly-billed services renew on their own date, see renewals.");
-    return structured({ currency, ...(accountForecast !== undefined ? { accountForecast } : {}), projects, topFamilies, notes });
+    return structured({ currency, ...(unread ? { partial: true } : {}), ...(accountForecast !== undefined ? { accountForecast } : {}), projects, topFamilies, notes });
   }, forecastShape);
 
   tool("cost_anomalies", "Find bill spikes", "Months whose bill rose well above the three months before, from your real bills. Default flags a 25 percent rise of at least 5 in your currency.", {

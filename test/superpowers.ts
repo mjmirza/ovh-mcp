@@ -147,7 +147,8 @@ assert("owner names are case-insensitive, so prune removes the old www record", 
 assert("a second PTR target is added, never overwriting the first", planDns([{ id: 1, fieldType: "PTR", subDomain: "4.3.2.1", target: "mail-a.example.com." }], [{ fieldType: "PTR", subDomain: "4.3.2.1", target: "mail-b.example.com." }], false).map((x) => x.op).join() === "create");
 const cnameFrom = (t: string) => planDns([{ id: 3, fieldType: "CNAME", subDomain: "app", target: t }], [{ fieldType: "CNAME", subDomain: "app", target: "new.example.net" }], false);
 assert("a plan made against one CNAME target goes stale when that target changes", planId("z", cnameFrom("old.example.net")) !== planId("z", cnameFrom("third.example.net")));
-assert("host names compare case-insensitively without the final dot", planDns([{ id: 1, fieldType: "CNAME", subDomain: "a", target: "Host.Example.NET." }], [{ fieldType: "CNAME", subDomain: "a", target: "host.example.net" }], false)[0]!.op === "keep");
+assert("host names compare case-insensitively", planDns([{ id: 1, fieldType: "CNAME", subDomain: "a", target: "Host.Example.NET." }], [{ fieldType: "CNAME", subDomain: "a", target: "host.example.net." }], false)[0]!.op === "keep");
+assert("a relative target and an absolute one are different records", planDns([{ id: 1, fieldType: "CNAME", subDomain: "a", target: "host.example.net" }], [{ fieldType: "CNAME", subDomain: "a", target: "host.example.net." }], false)[0]!.op === "update");
 
 let zone = [...cur];
 mockFetch([
@@ -258,10 +259,10 @@ assert("a raw billed ovh_request also asks the person, and a decline sends nothi
 mockFetch([on("POST", /\/instance$/, { id: "i" }), on("GET", /\/flavor\//, { name: "b3-8", planCodes: {} }), on("GET", "/order/catalog/public/cloud", { addons: [] })]);
 const declining2 = await elicitingClient(billedCfg, "decline");
 assert("cloud_create_instance also asks the person", (await declining2.call("cloud_create_instance", { project: "p", name: "w", flavor_id: "f", image_id: "i", region: "GRA11", confirm: true })).text.includes("declined") && posts(/\/instance$/).length === 0);
-mockFetch([on("POST", /\/instance$/, { id: "i" }), on("GET", "/me", { ovhSubsidiary: "FR" }), on("GET", /\/flavor\//, { name: "b3-8", planCodes: { hourly: "b3-8.consumption", monthly: "b3-8.monthly" } }), on("GET", /\/order\/catalog\/public\/cloud/, { locale: { currencyCode: "EUR" }, addons: [{ planCode: "b3-8.consumption", pricings: [{ price: 7380000, intervalUnit: "hour" }] }, { planCode: "b3-8.monthly", pricings: [{ price: 4400000000, intervalUnit: "month" }] }] })]);
+mockFetch([on("POST", /\/instance$/, { id: "i" }), on("GET", "/me", { ovhSubsidiary: "FR" }), on("GET", /\/flavor\//, { name: "b3-8", planCodes: { hourly: "b3-8.consumption", monthly: "b3-8.monthly.postpaid" } }), on("GET", /\/order\/catalog\/public\/cloud/, { locale: { currencyCode: "EUR" }, addons: [{ product: "publiccloud-instance", planCode: "b3-8.consumption", pricings: [{ price: 7380000, intervalUnit: "hour" }] }, { product: "publiccloud-instance", planCode: "b3-8.monthly.postpaid", pricings: [{ price: 4400000000, intervalUnit: "month" }] }] })]);
 const priced = await elicitingClient(billedCfg, "decline");
 await priced.call("cloud_create_instance", { project: "p", name: "w", flavor_id: "f", image_id: "i", region: "GRA11", confirm: true });
-assert("a confirmed instance create puts the price in the question", priced.question().includes("b3-8") && priced.question().includes("per hour"));
+assert("a confirmed instance create puts the price in the question", priced.question().includes("0.0738 EUR per hour") && priced.question().includes("44 EUR per month"));
 mockFetch([
   on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote" }),
   on("GET", `/order/cart/${CART}/checkout`, { prices: { withTax: { value: 27.95, currencyCode: "EUR" }, withoutTax: { value: 23.29 } } }),
@@ -353,6 +354,9 @@ const fcRaw = (await (async () => {
 const fc = fcRaw.fc.structuredContent as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 assert("cost_forecast returns structured content with account and project forecasts", fc.accountForecast === 40 && fc.projects[0].forecast === 30.1 && fc.projects[0].current === 12.35 && fc.projects[0].credits === 5);
 assert("cost_forecast ranks the plan families", fc.topFamilies[0].family === "vps");
+mockFetch([on("GET", "/me/consumption/usage/forecast", [{ price: { value: 100, currencyCode: "EUR" }, elements: [] }]), on("GET", "/cloud/project", { status: 403, body: { message: "no" } })]);
+const fcDenied = json((await full.call("cost_forecast", {})).text);
+assert("cost_forecast says when the project list could not be read", fcDenied.partial === true && fcDenied.accountForecast === 100 && fcDenied.notes.some((n: string) => n.includes("missing, not zero")));
 const rn = fcRaw.rn.structuredContent as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 assert("renewals returns the lapsing service only, as structured content", rn.atRisk.length === 1 && rn.atRisk[0].risk === "lapses" && rn.scanned === 3);
 assert("renewals names a service it could not read instead of hiding it", rn.failed?.[0]?.id === "13");
@@ -438,7 +442,7 @@ assert("tool_search says how to go on when nothing matches", json((await full.ca
 
 mockFetch([
   on("GET", "/", { apis: [{ path: "/ip" }, { path: "/vps" }] }),
-  on("GET", "/ip.json", { apis: [{ path: "/ip/{ip}/reverse", operations: [{ httpMethod: "GET", description: "List reverses", parameters: [{ paramType: "query", name: "ipReverse" }], responseType: "ip[]" }, { httpMethod: "POST", description: "Create a reverse", parameters: [{ paramType: "body", name: "ipReverse", dataType: "ip", required: true }, { paramType: "body", name: "reverse", dataType: "string", required: true }], responseType: "ip.ReverseIp" }] }, { path: "/ip/{ip}/game/{ipOnGame}/rule", operations: [{ httpMethod: "POST", description: "Add a game rule", parameters: [{ paramType: "body", name: "ports", dataType: "complexType.Range<long>", required: true }, { paramType: "body", name: "protocol", dataType: "string", required: true }] }] }, { path: "/ip/{ip}/move", operations: [{ httpMethod: "POST", description: "Move this IP", parameters: [{ paramType: "body", dataType: "ip.MoveCreation" }] }] }], models: { "complexType.Range<long>": { properties: { from: { type: "long" }, to: { type: "long" } } }, "ip.MoveCreation": { properties: { to: { type: "string", required: true }, nexthop: { type: "string" }, id: { type: "long", readOnly: true } } } } }),
+  on("GET", "/ip.json", { apis: [{ path: "/ip/{ip}/reverse", operations: [{ httpMethod: "GET", description: "List reverses", parameters: [{ paramType: "query", name: "ipReverse" }], responseType: "ip[]" }, { httpMethod: "POST", description: "Create a reverse", parameters: [{ paramType: "body", name: "ipReverse", dataType: "ip", required: true }, { paramType: "body", name: "reverse", dataType: "string", required: true }], responseType: "ip.ReverseIp" }] }, { path: "/ip/{ip}/game/{ipOnGame}/rule", operations: [{ httpMethod: "POST", description: "Add a game rule", parameters: [{ paramType: "body", name: "ports", dataType: "complexType.Range<long>", required: true }, { paramType: "body", name: "protocol", dataType: "string", required: true }] }] }, { path: "/ip/{ip}/pay", operations: [{ httpMethod: "POST", description: "Pay with a payment method", parameters: [{ paramType: "body", name: "paymentMethod", dataType: "ip.MoveCreation", required: true }] }] }, { path: "/ip/{ip}/move", operations: [{ httpMethod: "POST", description: "Move this IP", parameters: [{ paramType: "body", dataType: "ip.MoveCreation" }] }] }], models: { "complexType.Range<long>": { properties: { from: { type: "long" }, to: { type: "long" } } }, "ip.MoveCreation": { properties: { to: { type: "string", required: true }, nexthop: { type: "string" }, id: { type: "long", readOnly: true } } } } }),
 ]);
 const sectionsOnly = json((await full.call("api_lookup", {})).text);
 assert("api_lookup without a section lists the sections", sectionsOnly.sections.join() === "/ip,/vps");
@@ -446,6 +450,7 @@ const lk = json((await full.call("api_lookup", { section: "/ip", query: "reverse
 assert("api_lookup finds the method, path and required body fields", lk.count === 1 && lk.operations[0].path === "/ip/{ip}/reverse" && lk.operations[0].body.join() === "ipReverse: ip,reverse: string");
 const mv = json((await full.call("api_lookup", { section: "/ip", query: "move" })).text);
 assert("api_lookup expands a body model, marks optional fields and drops read-only ones", mv.operations[0].body.join() === "to: string,nexthop?: string");
+assert("a named sole body parameter keeps its wrapper name", json((await full.call("api_lookup", { section: "/ip", query: "pay payment" })).text).operations[0].body.join() === "paymentMethod: ip.MoveCreation");
 const game = json((await full.call("api_lookup", { section: "/ip", query: "game rule" })).text);
 assert("api_lookup keeps every body field when the body has several, even when one is a model", game.operations[0].body.join() === "ports: complexType.Range<long>,protocol: string");
 assert("api_lookup is unsigned: no credential header is sent", sent.every((s) => !s.headers["X-Ovh-Signature"]));

@@ -57,9 +57,9 @@ function findOperations(schema: Json, query: string, limit: number): Json[] {
       const hay = `${o.httpMethod} ${a.path} ${o.description ?? ""}`.toLowerCase();
       if (!words.every((w) => hay.includes(w))) continue;
       const params = (o.parameters ?? []) as Json[];
-      // One body parameter typed by a model is the whole body; several are listed as they are.
+      // An unnamed sole body parameter is the whole body; a named one wraps it, as {paymentMethod: {...}}.
       const bodies = params.filter((p) => p.paramType === "body");
-      const bodyModel = bodies.length === 1 && models[bodies[0]!.dataType]?.properties ? bodies[0] : undefined;
+      const bodyModel = bodies.length === 1 && !bodies[0]!.name && models[bodies[0]!.dataType]?.properties ? bodies[0] : undefined;
       const body = bodyModel ? Object.entries(models[bodyModel.dataType].properties as Json).filter(([, v]) => !v.readOnly).map(([n, v]) => `${n}${v.required ? "" : "?"}: ${v.type}`) : params.filter((p) => p.paramType === "body").map((p) => `${p.name}${p.required ? "" : "?"}: ${p.dataType}`);
       out.push({ method: o.httpMethod, path: a.path, what: String(o.description ?? "").slice(0, 120), ...(o.apiStatus?.value && o.apiStatus.value !== "PRODUCTION" ? { status: o.apiStatus.value } : {}), query: params.filter((p) => p.paramType === "query").map((p) => p.name), ...(body.length ? { body } : {}), returns: o.responseType });
       if (out.length >= limit) return out;

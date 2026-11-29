@@ -36,7 +36,8 @@ export interface DnsStep {
 const HOSTNAME_TYPES = new Set(["CNAME", "DNAME", "MX", "NS", "PTR", "SRV"]);
 const norm = (t: string, type: string) => {
   if (type === "TXT" || type === "SPF") return t.trim().replace(/^"|"$/g, "");
-  return HOSTNAME_TYPES.has(type) ? t.trim().replace(/\.$/, "").toLowerCase() : t.trim();
+  // The final dot is meaningful: without it OVHcloud appends the zone, so only case is folded.
+  return HOSTNAME_TYPES.has(type) ? t.trim().toLowerCase() : t.trim();
 };
 
 /**
