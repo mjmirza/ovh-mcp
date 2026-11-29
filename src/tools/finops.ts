@@ -260,9 +260,13 @@ export function registerFinopsTools(server: McpServer, cfg: OvhConfig): void {
     const vpsIds = await list("/vps", "the VPS list");
     if (vpsIds.length > cap) truncated.push(`VPS ${cap} of ${vpsIds.length}`);
     const vps = await fanOut(vpsIds, cap, async (s) => {
-      const [bk, snap] = await Promise.all([probe(get(cfg, `/vps/${seg(s)}/automatedBackup`)), probe(get(cfg, `/vps/${seg(s)}/snapshot`))]);
+      // Enabled backups protect only once a restore point exists, so the restore points are what count.
+      const [bk, points, snap] = await Promise.all([probe(get(cfg, `/vps/${seg(s)}/automatedBackup`)), probe(get(cfg, `/vps/${seg(s)}/automatedBackup/restorePoints`, { state: "available" })), probe(get(cfg, `/vps/${seg(s)}/snapshot`))]);
       if (bk === UNKNOWN || snap === UNKNOWN) return { kind: "vps", id: s, name: s, protectedBy: [UNKNOWN_MARK] };
-      return { kind: "vps", id: s, name: s, protectedBy: [...(bk && (bk as Json).state !== "disabled" ? ["automated backup"] : []), ...(snap ? ["snapshot"] : [])] };
+      const backupOn = !!bk && (bk as Json).state !== "disabled";
+      if (backupOn && points === UNKNOWN && !snap) return { kind: "vps", id: s, name: s, protectedBy: [UNKNOWN_MARK] };
+      const hasPoint = backupOn && Array.isArray(points) && points.length > 0;
+      return { kind: "vps", id: s, name: s, protectedBy: [...(hasPoint ? ["automated backup"] : []), ...(snap ? ["snapshot"] : [])] };
     });
     out.push(...vps.items);
     const projects = (a.project ? [a.project] : await list("/cloud/project", "the Public Cloud project list")) as string[];

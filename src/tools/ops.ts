@@ -7,6 +7,7 @@ import type { OvhConfig } from "../config.js";
 import { ovhRequest } from "../http.js";
 import { seg } from "../security.js";
 import { resultBlocks } from "../format.js";
+import { DATA_FENCE } from "../text.js";
 import { cloudAddonRate } from "../catalog.js";
 import { HUMAN_DECLINED, READ_ONLY_MSG, askHuman, fail, guard, name, subsidiary, text, type ToolText } from "./common.js";
 
@@ -175,7 +176,9 @@ export function registerOpsTools(server: McpServer, cfg: OvhConfig): void {
   tool("dns_plan", "Plan DNS changes", "Dry run. Compares the records you want with the zone and returns the creates, updates, deletes and records already in place, plus a plan_id. Changes nothing. Then run dns_apply with the same input.", dnsArgs, async (a) => {
     const steps = planDns(await currentRecords(a.zone, a.records), a.records, a.prune === true);
     const count = (op: string) => steps.filter((s) => s.op === op).length;
-    return { content: resultBlocks({ zone: a.zone, plan_id: planId(a.zone, steps), summary: { create: count("create"), update: count("update"), delete: count("delete"), keep: count("keep") }, steps }, true) };
+    // Targets are shown whole, a DKIM key runs past any display cap, and the fence marks them as data.
+    const plan = { zone: a.zone, plan_id: planId(a.zone, steps), summary: { create: count("create"), update: count("update"), delete: count("delete"), keep: count("keep") }, steps };
+    return { content: [{ type: "text", text: JSON.stringify(plan) }, { type: "text", text: DATA_FENCE }] };
   });
 
   /** Publishes the zone; returns why it failed, or undefined when it worked. */

@@ -180,6 +180,10 @@ assert("a no-op dns_apply still refreshes, so a failed refresh earlier gets publ
 const ttlRun = json((await full.call("dns_apply", { zone: "example.com", records: [{ fieldType: "TXT", subDomain: "", target: "v=spf1 -all", ttl: 600 }], confirm: true })).text);
 const ttlPut = posts(/\/record\/4$/, "PUT")[0];
 assert("a TTL-only change sends the new TTL in the update", ttlRun.applied === 1 && !!ttlPut && JSON.parse(ttlPut.body).ttl === 600);
+const dkim = "v=DKIM1; k=rsa; p=" + "A".repeat(342) + "AQAB";
+mockFetch([on("GET", "/domain/zone/example.com", { name: "example.com" }), on("GET", "/domain/zone/example.com/record", [])]);
+const dkimPlan = json((await full.call("dns_plan", { zone: "example.com", records: [{ fieldType: "TXT", subDomain: "selector._domainkey", target: dkim }] })).text);
+assert("a long DKIM target is shown whole in the plan", dkimPlan.steps[0].target === dkim);
 const noZone = await full.call("dns_plan", { zone: "example.invalid", records: want.records });
 assert("dns_plan on a zone you do not have fails with 404 instead of planning creates", noZone.isError && noZone.text.includes("OVH_NOT_FOUND"));
 mockFetch([on("GET", "/domain/zone/example.com", { name: "example.com" }), on("GET", "/domain/zone/example.com/record", { status: 403, body: { message: "not granted" } })]);
@@ -420,6 +424,7 @@ assert("stock watch covers every current plan in one call", stock.plans.length =
 mockFetch([
   on("GET", "/vps", ["vps-a", "vps-b"]),
   on("GET", "/vps/vps-a/automatedBackup", { state: "enabled" }),
+  on("GET", "/vps/vps-a/automatedBackup/restorePoints", ["2026-11-28T03:00:00Z"]),
   on("GET", "/cloud/project", ["p"]),
   on("GET", "/cloud/project/p/instance", [{ id: "i1", name: "web" }, { id: "i2", name: "web2" }, { id: "i3", name: "db" }]),
   on("GET", "/cloud/project/p/snapshot", (r) => { const id = new URL(r.url).searchParams.get("instanceId"); return id === "i2" ? [{ name: "web2-nightly", status: "active" }] : id === "i3" ? { status: 403, body: { message: "no" } } : id === "i1" ? [{ name: "web-broken", status: "killed" }] : []; }),
@@ -443,6 +448,9 @@ mockFetch([
 const bk2 = json((await full.call("backups_overview", {})).text);
 assert("unreadable backup state is unknown, never unprotected", bk2.unprotected.length === 0 && bk2.unknown.includes("vps vps-a") && bk2.unknown.includes("volume production"));
 mockFetch([on("GET", "/vps", []), on("GET", "/cloud/project/p/instance", { status: 403, body: { message: "no" } }), on("GET", "/cloud/project/p/volume", [])]);
+mockFetch([on("GET", "/vps", ["fresh"]), on("GET", "/vps/fresh/automatedBackup", { state: "enabled" }), on("GET", "/vps/fresh/automatedBackup/restorePoints", []), on("GET", "/cloud/project", [])]);
+const fresh = json((await full.call("backups_overview", {})).text);
+assert("backups enabled but no restore point yet is not protection", fresh.unprotected.includes("vps fresh"));
 const bk3 = json((await full.call("backups_overview", { project: "p" })).text);
 assert("an unreadable instance list makes the backup report partial, not empty and clean", bk3.partial === true && bk3.unreadable.includes("instances of p"));
 mockFetch([on("GET", "/vps", []), on("GET", /\/cloud\/project\/gone\//, { status: 404, body: { message: "not found" } })]);

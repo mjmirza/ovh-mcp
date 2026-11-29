@@ -65,7 +65,7 @@ Every read tool, every guard, and the setup and audit commands were run live aga
 
 | Checks run live | Failures | Offline checks | Surfaces read live |
 |---|---|---|---|
-| 57 | 0 | 476 | account, VPS, catalogs, dedicated, Public Cloud, SSH keys, IPs, vRack, domains, DNS, orders, bills, services, carts, v2 locations |
+| 57 | 0 | 478 | account, VPS, catalogs, dedicated, Public Cloud, SSH keys, IPs, vRack, domains, DNS, orders, bills, services, carts, v2 locations |
 
 The test account holds no running services, so the live run proves every read, every refusal and the price path, while the map, audit and spend views on a full estate are proven offline against a mocked OVHcloud. Run it yourself with `npm run validate:live`, which reads `~/.ovh.conf` and never orders anything.
 
