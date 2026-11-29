@@ -474,6 +474,18 @@ const comp = await rc.complete({ ref: { type: "ref/resource", uri: "ovh://catalo
 assert("subsidiary completion suggests DE", comp.completion.values.includes("DE"));
 const prompts = await rc.listPrompts();
 assert("three prompts: provision_vps, monthly_cost_review, dns_change", ["provision_vps", "monthly_cost_review", "dns_change"].every((n) => prompts.prompts.some((p) => p.name === n)));
+{
+  const leanServer = new McpServer({ name: "ovh-mcp", version: "test" });
+  registerAllTools(leanServer, cfgWith(), { OVH_MCP_TOOLS: "lean" });
+  const [l1, l2] = InMemoryTransport.createLinkedPair();
+  const lean = new Client({ name: "t", version: "1" });
+  await Promise.all([leanServer.connect(l1), lean.connect(l2)]);
+  const toolNames = new Set((await lean.listTools()).tools.map((t) => t.name));
+  const leanPrompts = await lean.listPrompts().then((r) => r.prompts, () => [] as Array<{ name: string }>);
+  const named: Record<string, string[]> = { provision_vps: ["vps_datacenters", "vps_quote", "vps_order"], monthly_cost_review: ["cost_forecast", "cost_anomalies", "renewals", "infra_audit"], dns_change: ["dns_plan", "dns_apply"] };
+  assert("lean mode offers only prompts whose tools it has", leanPrompts.every((p) => (named[p.name] ?? []).every((n) => toolNames.has(n))) && !leanPrompts.some((p) => p.name === "dns_change"));
+  await lean.close();
+}
 const pv = await rc.getPrompt({ name: "provision_vps", arguments: { plan_code: "vps-2027-model2", subsidiary: "DE" } });
 assert("provision_vps tells the agent to stop for an explicit yes before ordering", String((pv.messages[0]!.content as { text: string }).text).includes("wait for my explicit yes"));
 const pc = await rc.complete({ ref: { type: "ref/prompt", name: "provision_vps" }, argument: { name: "subsidiary", value: "f" } });

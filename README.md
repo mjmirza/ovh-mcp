@@ -65,7 +65,7 @@ Every read tool, every guard, and the setup and audit commands were run live aga
 
 | Checks run live | Failures | Offline checks | Surfaces read live |
 |---|---|---|---|
-| 57 | 0 | 469 | account, VPS, catalogs, dedicated, Public Cloud, SSH keys, IPs, vRack, domains, DNS, orders, bills, services, carts, v2 locations |
+| 57 | 0 | 470 | account, VPS, catalogs, dedicated, Public Cloud, SSH keys, IPs, vRack, domains, DNS, orders, bills, services, carts, v2 locations |
 
 The test account holds no running services, so the live run proves every read, every refusal and the price path, while the map, audit and spend views on a full estate are proven offline against a mocked OVHcloud. Run it yourself with `npm run validate:live`, which reads `~/.ovh.conf` and never orders anything.
 
@@ -516,7 +516,7 @@ The server is built on the TypeScript SDK 1.32.2, which implements MCP spec vers
 | Tool annotations, readOnlyHint, destructiveHint, idempotentHint, openWorldHint | every tool, from one table that fails registration if a tool is missing | `test/superpowers.ts` "every one of 57 tools has annotations" |
 | Structured output with outputSchema | `cost_forecast`, `renewals` | "cost_forecast returns structured content" |
 | Resources and a resource template | `ovh://guide/safety`, `ovh://catalog/vps/{subsidiary}` | "the VPS template reads the public catalog" |
-| Prompts | `provision_vps`, `monthly_cost_review`, `dns_change` | "three prompts" |
+| Prompts | `provision_vps`, `monthly_cost_review`, `dns_change`, each offered only when its tools are loaded | "three prompts" |
 | Completions | the subsidiary argument of the template and of `provision_vps` | "subsidiary completion suggests DE" |
 | Elicitation | billed actions, as a second yes | "elicitation decline refuses the billed action" |
 | Progress notifications | `vps_stock_watch` | "vps_stock_watch reports progress" |

@@ -113,7 +113,11 @@ export function registerMetaTools(server: McpServer, cfg: OvhConfig): void {
     return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify({ subsidiary: sub, currency: c.currency, plans }) }] };
   });
 
-  server.registerPrompt("provision_vps", {
+  // A prompt is offered only when every tool it names is on this server, so lean mode never sends one that fails.
+  const have = new Set(registeredOn(server).map((t) => t.name));
+  const offer = (needs: string[]) => needs.every((n) => have.has(n));
+
+  if (offer(["vps_datacenters", "vps_quote", "vps_order"])) server.registerPrompt("provision_vps", {
     title: "Order a VPS safely",
     description: "Walks quote, price check, then order, with every guard on.",
     argsSchema: {
@@ -122,12 +126,12 @@ export function registerMetaTools(server: McpServer, cfg: OvhConfig): void {
     },
   }, (a) => ({ messages: [{ role: "user", content: { type: "text", text: `Order a ${a.plan_code} VPS in subsidiary ${a.subsidiary}. Steps: 1. vps_datacenters to pick a datacenter in stock. 2. vps_quote and show me the full price with tax. 3. Stop and wait for my explicit yes. 4. Only then vps_order with that cart_id, expected_total equal to the quoted total, and confirm true.` } }] }));
 
-  server.registerPrompt("monthly_cost_review", {
+  if (offer(["cost_forecast", "cost_anomalies", "renewals", "infra_audit"])) server.registerPrompt("monthly_cost_review", {
     title: "Monthly cost review",
     description: "Forecast, spikes, renewals at risk and idle spend in one pass.",
   }, () => ({ messages: [{ role: "user", content: { type: "text", text: "Review my OVHcloud costs. Run cost_forecast, cost_anomalies, renewals with days 45, and infra_audit. Then give me the three changes that save the most, with the tool call for each. Change nothing yourself." } }] }));
 
-  server.registerPrompt("dns_change", {
+  if (offer(["dns_plan", "dns_apply"])) server.registerPrompt("dns_change", {
     title: "Change DNS safely",
     description: "Plan the records first, show the diff, then apply with the plan id.",
     argsSchema: { zone: z.string().describe("Zone, for example example.com."), change: z.string().describe("What you want, in plain words.") },
