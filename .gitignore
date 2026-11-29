@@ -23,3 +23,4 @@ coverage/
 
 # local Claude Code project-scoped config, never published
 .claude/
+test/.live-quote.json
