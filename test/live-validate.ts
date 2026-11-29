@@ -54,6 +54,29 @@ await read("vrack_list");
 await read("domains");
 await read("domains", { kind: "zones" });
 for (const kind of ["orders", "bills", "services"]) await read("billing", { kind });
+
+// The extended surface, read only.
+await read("cost_forecast", {}, (t) => t.includes('"currency"'));
+await read("cost_anomalies", { months: 13 }, (t) => t.includes('"scannedMonths"'));
+await read("renewals", { days: 60 }, (t) => t.includes('"windowDays":60'));
+await read("vps_price_compare", { plan_code: "vps-2027-model4", subsidiaries: ["DE", "FR"] }, (t) => t.includes('"subsidiary":"DE"') && t.includes('"subsidiary":"FR"'));
+await read("vps_stock_watch", { subsidiary: "DE" }, (t) => t.includes("vps-2027-model4"));
+await read("backups_overview", {}, (t) => t.includes('"checked"'));
+await read("iam", { kind: "policies", limit: 5 }, (t) => t.includes('"total"'));
+await read("tool_search", { query: "kubernetes cluster" }, (t) => t.includes("cloud_kube"));
+await read("api_lookup", { section: "/ip", query: "reverse post" }, (t) => t.includes("ipReverse: ip"));
+const projectsText = textOf(await call("cloud_projects"));
+const firstProject = /"project_id":"([0-9a-f]{32})"/.exec(projectsText)?.[1];
+if (firstProject) {
+  for (const t of ["cloud_kube", "cloud_databases", "cloud_volumes", "cloud_networks", "cloud_loadbalancers", "cloud_storage", "cloud_quota"]) await read(t, { project: firstProject });
+} else record("cloud project reads skipped, the account has no Public Cloud project", true);
+await missing("cloud_kube", { project: NOPE });
+await missing("cloud_quota", { project: NOPE });
+await missing("dns_plan", { zone: "example.invalid", records: [{ fieldType: "A", subDomain: "www", target: "192.0.2.1" }] });
+{
+  const r = await call("cloud_snapshot", { project: NOPE, kind: "volume", id: "v", snapshot_name: "x", confirm: true });
+  record("guard: cloud_snapshot is blocked with billed operations off", !!r.isError && textOf(r).includes("OVH_MCP_ALLOW_BILLED"), textOf(r));
+}
 // GET /vps/datacenter answered HTTP 500 for every client on 2026-11-29, so a stable list is used.
 await read("ovh_request", { path: "/order/cart" }, (t) => t.includes('"count"'));
 await read("ovh_request", { api: "v2", path: "/location" }, (t) => t.includes('"count"'));

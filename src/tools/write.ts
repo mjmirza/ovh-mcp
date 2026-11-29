@@ -7,7 +7,7 @@ import { ovhRequest, type Query } from "../http.js";
 import { seg } from "../security.js";
 import { resultBlocks } from "../format.js";
 import { cloudPrices, planPrice } from "../catalog.js";
-import { fail, granted, guard, name, READ_ONLY_MSG, subsidiary, text, type ToolText } from "./common.js";
+import { HUMAN_DECLINED, askHuman, fail, granted, guard, name, READ_ONLY_MSG, subsidiary, text, type ToolText } from "./common.js";
 import { QUOTE_TAG } from "./vps-order.js";
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -22,9 +22,10 @@ async function maybe<T>(p: Promise<T>): Promise<T | undefined> {
 }
 
 /** Runs a guarded write and returns its result, or the refusal. */
-async function run(cfg: OvhConfig, o: { method: string; path: string; body?: unknown; confirm?: boolean; label: string; preview?: string; done?: string }): Promise<ToolText> {
+async function run(cfg: OvhConfig, o: { method: string; path: string; body?: unknown; confirm?: boolean; label: string; preview?: string; done?: string; human?: McpServer }): Promise<ToolText> {
   const refused = guard(cfg, o);
   if (refused) return refused;
+  if (o.human && (await askHuman(o.human, `${o.label}. ${o.preview || "This is billed."}`)) === "decline") return text(HUMAN_DECLINED, true);
   const res = await call(cfg, o.method, o.path, o.body);
   const blocks = res === null || res === undefined ? [] : resultBlocks(res, false);
   return { content: [{ type: "text", text: o.done ?? `${o.label} accepted.` }, ...blocks] };
@@ -156,12 +157,12 @@ export function registerWriteTools(server: McpServer, cfg: OvhConfig): void {
     if (cfg.readOnly) return text(READ_ONLY_MSG, true);
     const path = `/order/upgrade/vps/${seg(a.service_name)}/${seg(a.plan_code)}`;
     let preview = "";
-    if (a.confirm !== true) {
+    if (a.confirm !== true || cfg.allowBilled) {
       const q = await maybe(call(cfg, "GET", path, undefined, { quantity: 1 }));
       const p = q?.order?.prices;
       if (p) preview = `Price: ${p.withoutTax?.text} without tax, ${p.withTax?.text} with tax.`;
     }
-    return run(cfg, { method: "POST", path, body: { quantity: 1, autoPayWithPreferredPaymentMethod: a.auto_pay === true }, confirm: a.confirm, label: `Upgrading ${a.service_name} to ${a.plan_code}`, preview, done: "Upgrade ordered." });
+    return run(cfg, { method: "POST", path, body: { quantity: 1, autoPayWithPreferredPaymentMethod: a.auto_pay === true }, confirm: a.confirm, label: `Upgrading ${a.service_name} to ${a.plan_code}`, preview, done: "Upgrade ordered.", human: server });
   });
 
   tool("cloud_create_instance", "Create a Public Cloud instance", "Create a Public Cloud instance. Billed by the hour from creation, or monthly with monthly_billing. Needs OVH_MCP_ALLOW_BILLED=1 and confirm true; without confirm it shows the hourly and monthly price.", {
@@ -178,7 +179,7 @@ export function registerWriteTools(server: McpServer, cfg: OvhConfig): void {
     if (cfg.readOnly) return text(READ_ONLY_MSG, true);
     const p = seg(a.project);
     let preview = "";
-    if (a.confirm !== true) {
+    if (a.confirm !== true || cfg.allowBilled) {
       const [flavor, sub] = await Promise.all([maybe(call(cfg, "GET", `/cloud/project/${p}/flavor/${seg(a.flavor_id)}`)), subsidiary(cfg)]);
       const prices = await maybe(cloudPrices(cfg, sub));
       if (flavor && prices) {
@@ -190,7 +191,7 @@ export function registerWriteTools(server: McpServer, cfg: OvhConfig): void {
     const body: Json = { name: a.name, flavorId: a.flavor_id, imageId: a.image_id, region: a.region, monthlyBilling: a.monthly_billing === true };
     if (a.ssh_key_id) body.sshKeyId = a.ssh_key_id;
     if (a.user_data) body.userData = a.user_data;
-    return run(cfg, { method: "POST", path: `/cloud/project/${p}/instance`, body, confirm: a.confirm, label: `Creating instance ${a.name}`, preview, done: "Instance creation accepted. It is billed while it exists. Delete it with cloud_delete_instance." });
+    return run(cfg, { method: "POST", path: `/cloud/project/${p}/instance`, body, confirm: a.confirm, label: `Creating instance ${a.name}`, preview, human: server, done: "Instance creation accepted. It is billed while it exists. Delete it with cloud_delete_instance." });
   });
 
   tool("cloud_delete_instance", "Delete a Public Cloud instance", "Delete a Public Cloud instance. Destructive, needs confirm true. Without confirm it shows what is lost, what is kept, and whether the credential may delete.", {

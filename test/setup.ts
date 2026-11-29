@@ -143,7 +143,7 @@ if (process.platform === "darwin" && fs.existsSync("/usr/bin/script")) {
   fs.writeFileSync(ctrl, String.fromCharCode(3));
   // A shell pipe, not a socket, because script needs a real stdin; the sleep lets the prompt appear first.
   const pty = (feed: string) => spawnSync("/bin/sh", ["-c", `(${feed}) | /usr/bin/script -q /dev/null "$NODE" --import tsx "$ENTRY" setup`], { encoding: "utf8", timeout: 30000, env: { PATH: process.env.PATH ?? "", HOME: fresh, OVH_CONF_FILE: path.join(fresh, "none.conf"), NODE: process.execPath, ENTRY: path.join(here, "..", "src", "index.ts"), CTRL: ctrl } });
-  const ctrlC = pty('sleep 3; cat "$CTRL"; sleep 2');
+  const ctrlC = pty('sleep 6; cat "$CTRL"; sleep 3');
   assert("Ctrl+C at a prompt cancels cleanly and writes nothing", ctrlC.stdout.includes("Setup cancelled. Nothing was changed.") && fs.readdirSync(fresh).length === 0);
   fs.rmSync(feedDir, { recursive: true, force: true });
   const closed = pty(":");

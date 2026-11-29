@@ -6,7 +6,8 @@ import type { OvhConfig } from "../config.js";
 import { ovhRequestFull } from "../http.js";
 import { isWrite, normalizeMethod } from "../security.js";
 import { resultBlocks } from "../format.js";
-import { fail, guard, text } from "./common.js";
+import { classifyCost } from "../cost.js";
+import { HUMAN_DECLINED, askHuman, fail, guard, text } from "./common.js";
 
 export function registerGenericTools(server: McpServer, cfg: OvhConfig): void {
   server.registerTool(
@@ -43,6 +44,8 @@ export function registerGenericTools(server: McpServer, cfg: OvhConfig): void {
         if (isWrite(method)) {
           const refused = guard(cfg, { api, method, path: args.path, confirm: args.confirm, label: `${method} request` });
           if (refused) return refused;
+          const cost = classifyCost(api, method, args.path);
+          if (cost.hit && (await askHuman(server, `Raw billed request. ${cost.reason}. No price check is possible here; prefer vps_quote and vps_order.`)) === "decline") return text(HUMAN_DECLINED, true);
         }
         const first = await ovhRequestFull(cfg, { api, method, path: args.path, query: args.query, body });
         let data = first.data;

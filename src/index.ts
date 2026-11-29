@@ -11,6 +11,7 @@ import { runDoctor } from "./setup/doctor.js";
 import { runMap } from "./map/cli.js";
 import { runAudit } from "./map/audit-cli.js";
 import { runAccounts } from "./map/accounts-cli.js";
+import { startHttp } from "./http-server.js";
 
 function printHelp(): void {
   process.stdout.write(
@@ -29,6 +30,8 @@ function printHelp(): void {
       "                Flags. --out report.md, --json, --demo, --fail-on critical|high",
       "    accounts    Save more OVHcloud accounts in workspaces, for example one per client.",
       "                add, import <file> [--verify], list [--json], remove <workspace>/<account>",
+      "    serve       Run the MCP server over Streamable HTTP on 127.0.0.1, for URL-based clients.",
+      "                Flags. --port N (default 43411). Token from OVH_MCP_HTTP_TOKEN, or a fresh one.",
       "    help        Show this help.",
       "    version     Print the version.",
       "",
@@ -55,6 +58,20 @@ async function runServer(): Promise<void> {
   await server.connect(new StdioServerTransport());
 }
 
+async function runHttp(argv: string[]): Promise<number> {
+  const i = argv.indexOf("--port");
+  const port = i >= 0 ? Number(argv[i + 1]) : 43411;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    process.stderr.write("ovh-mcp serve: --port needs a number from 0 to 65535.\n");
+    return 2;
+  }
+  const cfg = loadConfig();
+  const h = await startHttp(cfg, { port, token: process.env.OVH_MCP_HTTP_TOKEN || undefined });
+  process.stderr.write(`ovh-mcp ${VERSION} on ${h.url}\nSend Authorization: Bearer ${process.env.OVH_MCP_HTTP_TOKEN ? "<your OVH_MCP_HTTP_TOKEN>" : h.token}\nLoopback only. Press Ctrl+C to stop.\n`);
+  await new Promise<void>((resolve) => process.once("SIGINT", () => void h.close().then(resolve)));
+  return 0;
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
@@ -62,6 +79,7 @@ async function main(): Promise<void> {
   if (cmd === "doctor") return void (process.exitCode = await runDoctor(argv.slice(1)));
   if (cmd === "map") return void (process.exitCode = await runMap(argv.slice(1)));
   if (cmd === "audit") return void (process.exitCode = await runAudit(argv.slice(1)));
+  if (cmd === "serve") return void (process.exitCode = await runHttp(argv.slice(1)));
   if (cmd === "accounts") return void (process.exitCode = await runAccounts(argv.slice(1)));
   if (cmd === "version" || cmd === "--version" || cmd === "-v") return void process.stdout.write(`${VERSION}\n`);
   if (cmd === "help" || cmd === "--help" || cmd === "-h") return printHelp();
