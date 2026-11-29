@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to ovh-mcp. Format follows Keep a Changelog.
+
+## [0.2.0] - 2026-11-30
+
+### Added
+- Public Cloud coverage. Kubernetes, managed databases, volumes, networks, load balancers, Object Storage, quotas and IAM v2. Previously only VPS, dedicated servers, IPs, vRack, domains and bills were covered. Tools went from 35 to 57.
+- Actions with the same guard as orders. Instance power, snapshots, dedicated server reboot and reverse DNS.
+- DNS changes as a dry-run plan first, then an apply bound to that plan, so a change is always seen before it lands.
+- Cost tools. Forecast, bill spikes, renewals at risk, backup coverage, VPS prices across subsidiaries and VPS stock across every plan.
+- `tool_search` to find a tool by intent, and `api_lookup` to search the official API schema.
+- MCP features. Safety annotations on every tool, structured output, resources, prompts, completions, progress reporting, and a direct question before any billed action, on top of `confirm`.
+- `ovh-mcp serve`, an HTTP mode bound to 127.0.0.1 and protected by a token.
+- Stable error codes, each with one next step.
+- README. A numbered setup walk with a screenshot of each command, an "Only in ovh-mcp" section and an in-depth comparison with other OVHcloud MCP servers.
+
+### Changed
+- The price is checked again after the confirmation answer, and a cart with no price is refused. Before, the check ran only once.
+- Backups count only when a finished snapshot or restore point exists.
+- Unreadable inventories are reported as partial instead of looking empty.
+- `@xyflow/react` updated from 12 to 13 for the estate map.
+
+### Fixed
+- The GitHub Packages publish job now has the permission provenance needs.
+
+## [0.1.0] - 2026-11-29
+
+### Added
+- First public release. VPS, Public Cloud instances, dedicated servers, IPs, vRack, domains, DNS, orders and bills. Guided `setup`, `doctor`, `audit`, spend history and a local estate map.

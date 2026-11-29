@@ -1,6 +1,6 @@
 {
   "name": "ovh-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Model Context Protocol server for OVHcloud. VPS, Public Cloud, dedicated servers, IPs, vRack, domains and DNS, and billing, with a cost guard and token-efficient responses.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
