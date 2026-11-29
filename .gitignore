@@ -1,0 +1,25 @@
+node_modules/
+dist/
+*.log
+
+# Secrets — NEVER commit
+.env
+.env.*
+!.env.example
+*.token
+*-token.txt
+secrets/
+
+# Local test artifacts
+test/.live/
+coverage/
+.fallow/
+
+# OS
+.DS_Store
+
+# npm pack artifacts
+*.tgz
+
+# local Claude Code project-scoped config, never published
+.claude/

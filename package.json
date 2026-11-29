@@ -1,0 +1,30 @@
+{
+  "name": "ovh-mcp",
+  "version": "0.1.0",
+  "description": "Model Context Protocol server for OVHcloud. VPS, Public Cloud, dedicated servers, IPs, vRack, domains and DNS, and billing, with a cost guard and token-efficient responses.",
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "Mirza Iqbal",
+  "homepage": "https://github.com/mjmirza/ovh-mcp#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/mjmirza/ovh-mcp.git" },
+  "bugs": { "url": "https://github.com/mjmirza/ovh-mcp/issues" },
+  "keywords": ["mcp", "model-context-protocol", "ovh", "ovhcloud", "vps", "public-cloud", "dedicated-server", "infrastructure", "claude", "ai-agent"],
+  "bin": { "ovh-mcp": "dist/index.js" },
+  "files": ["dist/**/*.js", "LICENSE", "README.md"],
+  "engines": { "node": ">=18.18.0" },
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc && chmod +x dist/index.js",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
