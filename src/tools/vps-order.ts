@@ -20,7 +20,7 @@ interface OptionDef {
 }
 
 /** Monthly price of an option for the chosen duration and pricing mode. Unknown sorts last. */
-export function optionPrice(o: OptionDef, duration: string, mode: string): number {
+function optionPrice(o: OptionDef, duration: string, mode: string): number {
   const p = o.prices.find((x) => x.duration === duration && x.pricingMode === mode)?.price?.value;
   return typeof p === "number" ? p : Number.POSITIVE_INFINITY;
 }
@@ -29,7 +29,7 @@ export function optionPrice(o: OptionDef, duration: string, mode: string): numbe
  * One choice per mandatory addon family. An override wins, the os family follows the chosen OS,
  * otherwise the cheapest option for the duration wins and ties keep the catalog order.
  */
-export function chooseAddons(options: OptionDef[], os: string, duration: string, mode: string, overrides: Record<string, string> = {}): Array<{ family: string; planCode: string; monthly: number | null; why: string }> {
+function chooseAddons(options: OptionDef[], os: string, duration: string, mode: string, overrides: Record<string, string> = {}): Array<{ family: string; planCode: string; monthly: number | null; why: string }> {
   const families = new Map<string, OptionDef[]>();
   for (const o of options) if (o.mandatory) families.set(o.family, [...(families.get(o.family) ?? []), o]);
   const out: Array<{ family: string; planCode: string; monthly: number | null; why: string }> = [];
@@ -70,12 +70,12 @@ const lines = (order: Json): Json[] =>
   ((order.details ?? []) as Json[]).filter((d) => (d.totalPrice?.value ?? 0) !== 0 || d.detailType === "DURATION").map((d) => ({ line: d.description, type: d.detailType, total: d.totalPrice?.value }));
 
 /** Sum of the recurring period lines, without first-period gifts or one-off fees. */
-export function recurring(order: Json): number {
+function recurring(order: Json): number {
   const sum = ((order.details ?? []) as Json[]).filter((d) => d.detailType === "DURATION").reduce((t, d) => t + (Number(d.totalPrice?.value) || 0), 0);
   return Math.round(sum * 100) / 100;
 }
 
-export interface QuoteArgs {
+interface QuoteArgs {
   plan_code: string;
   datacenter: string;
   os: string;
@@ -86,7 +86,7 @@ export interface QuoteArgs {
   extra_options?: string[];
 }
 
-export async function buildVpsQuote(cfg: OvhConfig, a: QuoteArgs): Promise<Json> {
+async function buildVpsQuote(cfg: OvhConfig, a: QuoteArgs): Promise<Json> {
   const sub = await subsidiary(cfg, a.subsidiary);
   const duration = a.duration ?? "P1M";
   const mode = a.pricing_mode ?? "default";

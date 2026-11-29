@@ -18,7 +18,7 @@ export function text(value: unknown, isError = false): ToolText {
 }
 
 // Only messages we wrote go back to the model; anything else could echo input or a secret.
-export function errorText(err: unknown): string {
+function errorText(err: unknown): string {
   if (err instanceof OvhApiError) return `Error: ${oneLine(err.describe(), 400)}`;
   if (err instanceof Error && /^(path |unsupported HTTP method|needs |missing )/.test(err.message)) return `Error: ${oneLine(err.message, 200)}`;
   return "Error: the request failed before OVHcloud answered.";
@@ -28,7 +28,6 @@ export const fail = (err: unknown): ToolText => text(errorText(err), true);
 
 /** An OVH service name or id as one safe path segment value. */
 export const name = z.string().min(1).max(200).regex(/^[A-Za-z0-9._:@-]+$/, "letters, digits and . _ : @ - only");
-export const flag = z.boolean().optional();
 export const verbose = z.boolean().optional().describe("Full payload. Default is a compact view.");
 
 export const READ_ONLY_MSG = "Refused. The server is in read-only mode (OVH_MCP_READONLY=1).";

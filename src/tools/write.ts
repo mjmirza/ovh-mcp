@@ -37,7 +37,7 @@ async function rightNote(cfg: OvhConfig, method: string, path: string): Promise<
 }
 
 /** What a VPS termination loses and what it keeps, plus the renewal and commitment facts. */
-export async function vpsTerminationPreview(cfg: OvhConfig, service: string): Promise<Json> {
+async function vpsTerminationPreview(cfg: OvhConfig, service: string): Promise<Json> {
   const s = seg(service);
   const [v, info, ips, snapshot, backup, disks] = await Promise.all([
     maybe(call(cfg, "GET", `/vps/${s}`)),
@@ -62,7 +62,7 @@ export async function vpsTerminationPreview(cfg: OvhConfig, service: string): Pr
 }
 
 /** What deleting a Public Cloud instance loses, and whether the credential may do it. */
-export async function cloudDeletePreview(cfg: OvhConfig, project: string, instanceId: string): Promise<Json> {
+async function cloudDeletePreview(cfg: OvhConfig, project: string, instanceId: string): Promise<Json> {
   const p = seg(project);
   const [inst, volumes] = await Promise.all([
     maybe(call(cfg, "GET", `/cloud/project/${p}/instance/${seg(instanceId)}`)),

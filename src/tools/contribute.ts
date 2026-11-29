@@ -3,9 +3,9 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
-export const REPO = "https://github.com/mjmirza/ovh-mcp";
+const REPO = "https://github.com/mjmirza/ovh-mcp";
 
-export function issueUrl(title: string, body: string, labels: string): string {
+function issueUrl(title: string, body: string, labels: string): string {
   const url = new URL(`${REPO}/issues/new`);
   url.searchParams.set("title", title);
   url.searchParams.set("body", body);

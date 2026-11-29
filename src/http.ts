@@ -35,7 +35,7 @@ export function signature(appSecret: string, consumerKey: string, method: string
 }
 
 /** Requests in flight at once for the whole process, and for one credential. */
-export const MAX_IN_FLIGHT = 16;
+const MAX_IN_FLIGHT = 16;
 export const MAX_IN_FLIGHT_PER_KEY = 4;
 /** Largest response body read. Bigger answers fail with a clear error instead of filling memory. */
 export const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;

@@ -24,7 +24,7 @@ export function resetCatalogs(): void {
 }
 
 // Four decimals, so an hourly price such as 0.0512 is not rounded to 0.05.
-export const money = (p: unknown): number | undefined => (typeof p === "number" ? Math.round(p / 1e4) / 1e4 : undefined);
+const money = (p: unknown): number | undefined => (typeof p === "number" ? Math.round(p / 1e4) / 1e4 : undefined);
 
 export interface VpsPlan {
   planCode: string;

@@ -58,7 +58,7 @@ function projectItem(item: unknown): unknown {
 }
 
 /** Compact view: lists become count plus projected items, objects lose empty fields. */
-export function compact(value: unknown): unknown {
+function compact(value: unknown): unknown {
   if (Array.isArray(value)) {
     const scalars = value.every((x) => x === null || typeof x !== "object");
     return scalars ? { count: value.length, items: value } : { count: value.length, items: value.map(projectItem), hint: "verbose:true for all fields" };
@@ -77,7 +77,7 @@ function clean(v: unknown, key = ""): unknown {
 }
 
 /** Cuts text to the shared tool-result cap, saying how to get the rest. */
-export function capText(text: string, hint: string): string {
+function capText(text: string, hint: string): string {
   return text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n... [truncated at ${MAX_CHARS} characters. ${hint}]` : text;
 }
 
