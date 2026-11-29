@@ -197,6 +197,23 @@ mockFetch([
 ]);
 const half = await full.call("dns_apply", { zone: "example.com", records: [{ fieldType: "A", subDomain: "a", target: "10.0.0.1" }, { fieldType: "A", subDomain: "b", target: "10.0.0.2" }], confirm: true });
 assert("a failed step reports what was already applied and how to finish", half.isError && half.text.includes('"applied":1') && half.text.includes("create A a 10.0.0.1") && half.text.includes("not yet published") && half.text.includes("dns_plan again") && posts(/\/refresh$/).length === 0);
+let refreshOk = false;
+const stagedZone: Array<Record<string, unknown>> = [];
+mockFetch([
+  on("GET", "/domain/zone/example.com", { name: "example.com" }),
+  on("GET", "/domain/zone/example.com/record", () => stagedZone.map((x) => x.id)),
+  on("GET", /^\/domain\/zone\/example\.com\/record\/\d+$/, () => stagedZone[0]),
+  on("POST", "/domain/zone/example.com/record", (r) => { stagedZone.push({ id: 7, ...JSON.parse(r.body) }); return { id: 7 }; }),
+  on("POST", "/domain/zone/example.com/refresh", () => (refreshOk ? null : { status: 403, body: { message: "no refresh right" } })),
+]);
+const pubArgs = { zone: "example.com", records: [{ fieldType: "A", subDomain: "www", target: "192.0.2.1" }], confirm: true };
+const pubFail = await full.call("dns_apply", pubArgs);
+assert("a failed publish reports the applied change as staged, not as done", pubFail.isError && pubFail.text.includes("create A www 192.0.2.1") && pubFail.text.includes("not yet published"));
+const pubStill = await full.call("dns_apply", pubArgs);
+assert("a no-op retry whose publish fails again says so instead of claiming success", pubStill.isError && pubStill.text.includes("publishing the zone failed"));
+refreshOk = true;
+const pubRetry = json((await full.call("dns_apply", pubArgs)).text);
+assert("the retry after a failed publish changes nothing and publishes", pubRetry.applied === 0 && pubRetry.refreshed === true && posts(/\/record$/).length === 1);
 const ro = await client(cfgWith({ OVH_MCP_READONLY: "1" }));
 assert("read-only mode refuses dns_apply", (await ro.call("dns_apply", { ...want, confirm: true })).text.includes("read-only"));
 

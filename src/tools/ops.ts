@@ -178,6 +178,8 @@ export function registerOpsTools(server: McpServer, cfg: OvhConfig): void {
     return { content: resultBlocks({ zone: a.zone, plan_id: planId(a.zone, steps), summary: { create: count("create"), update: count("update"), delete: count("delete"), keep: count("keep") }, steps }, true) };
   });
 
+  /** Publishes the zone; returns why it failed, or undefined when it worked. */
+  const publish = (z0: string): Promise<string | undefined> => call(cfg, "POST", `/domain/zone/${z0}/refresh`).then(() => undefined, (err: unknown) => (err instanceof Error ? err.message : String(err)));
   const applyStep = (z0: string, s: DnsStep): Promise<unknown> => {
     const ttl = s.ttl !== undefined ? { ttl: s.ttl } : {};
     if (s.op === "create") return call(cfg, "POST", `/domain/zone/${z0}/record`, { fieldType: s.fieldType, subDomain: s.subDomain, target: s.target, ...ttl });
@@ -195,7 +197,10 @@ export function registerOpsTools(server: McpServer, cfg: OvhConfig): void {
     const work = steps.filter((s) => s.op !== "keep");
     if (!work.length) {
       // A retry after a failed refresh lands here, so the zone is published again either way.
-      if (a.confirm === true) await call(cfg, "POST", `/domain/zone/${z0}/refresh`);
+      if (a.confirm === true) {
+        const failed = await publish(z0);
+        if (failed) return text(`Every record is in place, but publishing the zone failed: ${failed} Run dns_apply again to publish.`, true);
+      }
       return text({ zone: a.zone, plan_id: id, applied: 0, refreshed: a.confirm === true, note: "Nothing to change. Every record is already in place." });
     }
     if (a.plan_id && a.plan_id !== id) return text(`Refused. The zone changed since dns_plan: plan ${a.plan_id} is now ${id}. Run dns_plan again.`, true);
@@ -210,7 +215,8 @@ export function registerOpsTools(server: McpServer, cfg: OvhConfig): void {
       }
       done.push(`${s.op} ${s.fieldType} ${s.subDomain || "@"} ${s.target}`);
     }
-    await call(cfg, "POST", `/domain/zone/${z0}/refresh`);
+    const failed = await publish(z0);
+    if (failed) return text(`All changes were applied but publishing the zone failed: ${failed} ${JSON.stringify({ zone: a.zone, applied: done.length, done, refreshed: false })} They are staged, not yet published. Run dns_apply again with the same records; it finds nothing left to change and publishes the zone.`, true);
     return text({ zone: a.zone, plan_id: id, applied: done.length, done, refreshed: true });
   });
 }
