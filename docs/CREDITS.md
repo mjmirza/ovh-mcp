@@ -1,32 +1,11 @@
 # Credits and Attribution
 
-## Logo: not shipped, and why
+## Logo
 
-The README does not show the OVHcloud logo. Unlike the Hetzner wordmark in hetzner-mcp,
-the OVHcloud rules forbid it without a written licence.
-
-Source checked on 2026-11-29: the OVHcloud Trademark Usage Policy, version of 12/30/2024,
-https://www.ovhcloud.com/sites/default/files/external_files/trademark-usage-policy-en-30december-24.pdf
-(linked from https://www.ovhcloud.com/de/intellectual-property/trademark/).
-
-What it says, quoted:
-
-- Section 2, 1.2. "You may not use the OVHcloud Logo on or in connection with websites,
-  products, packaging, manuals, advertising materials, or for any other purpose except
-  pursuant to an express written trademark licence from OVHcloud."
-- Section 1. "The use of OVHcloud Logos always require the written permission of OVHcloud."
-- Section 1, 1.2. Text trademarks (not the logo) may be used "in a referential phrase such as
-  'runs on,' 'for use with,' 'for,' or 'compatible with'", when the product really is
-  compatible and no endorsement is implied.
-- Section 2, 1.5. Trademarks are used as adjectives only, never plural or possessive.
-
-So this project names OVHcloud in text, in referential phrases, and carries a disclaimer.
-To add the logo later, ask OVHcloud for written permission (legal brand contact given in
-their guidelines, legalbrand@ml.ovh.net; press, media@ovhcloud.com) and keep the reply here.
-
-Open point for the owner: the same policy, Section 2, 1.1, says an OVHcloud trademark may not
-be used "as part of a company name, trade name, product name, or service name". The package
-name ovh-mcp contains the OVH mark. That is a naming decision for the owner, not changed here.
+The OVHcloud logo in the README (`assets/ovhcloud-logo.png`) is the official OVHcloud wordmark,
+taken from the vector logo served on https://www.ovhcloud.com and rendered unchanged, white on
+the OVHcloud blue. It is shown only to identify the service this tool integrates with. It stays
+the property of OVH SAS (OVHcloud), and this project claims no rights to it.
 
 ## Trademark notice
 

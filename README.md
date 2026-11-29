@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1>ovh-mcp</h1>
+<img src="https://raw.githubusercontent.com/mjmirza/ovh-mcp/main/assets/ovhcloud-logo.png" alt="OVHcloud" height="56" />
 
 Manage your OVHcloud account from any AI assistant. VPS, Public Cloud projects and instances, dedicated servers, IP blocks, vRacks, domains and DNS, orders and bills. One Model Context Protocol server, tested live, with a hard guard so nothing is ever ordered or billed without your yes.
 
@@ -19,7 +19,7 @@ Manage your OVHcloud account from any AI assistant. VPS, Public Cloud projects a
 
 [Star](https://github.com/mjmirza/ovh-mcp) &nbsp;|&nbsp; [Sponsor](https://github.com/sponsors/mjmirza) &nbsp;|&nbsp; [Fork](https://github.com/mjmirza/ovh-mcp/fork) &nbsp;|&nbsp; [Follow on GitHub](https://github.com/mjmirza) &nbsp;|&nbsp; [Follow on X](https://twitter.com/MirzaJhanzaib) &nbsp;|&nbsp; [next8n.com](https://next8n.com)
 
-<sub>This project is for use with OVHcloud. It is independent and is not affiliated with, endorsed by, or sponsored by OVH SAS (OVHcloud). The OVHcloud logo is not shown here, because the OVHcloud trademark policy reserves it for licensees. See <a href="docs/CREDITS.md">docs/CREDITS.md</a>.</sub>
+<sub>The OVHcloud logo above is a trademark of OVH SAS (OVHcloud), shown only to identify the service this tool integrates with. This project is independent and is not affiliated with, endorsed by, or sponsored by OVH SAS (OVHcloud), and claims no rights to the logo. See <a href="docs/CREDITS.md">docs/CREDITS.md</a>.</sub>
 
 </div>
 
