@@ -2,6 +2,7 @@
 // credentials in ~/.ovh.conf. Reads, guards and one VPS quote only: it never orders anything.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -111,7 +112,25 @@ if (quote.cartId) {
   record("cart_cleanup with confirm reports the result or the missing DELETE right", !d.isError && /deleted/.test(textOf(d)), textOf(d));
 }
 
+// The insight tools, live and read-only. serve:false keeps the map server off.
+await read("infra_map", { serve: false }, (t) => t.includes("€") && !t.startsWith("SAMPLE"));
+await read("infra_audit", {}, (t) => t.includes("Audit score"));
+await read("spend_history", { months: 12 }, (t) => t.length > 0 && !t.startsWith("SAMPLE"));
 await client.close();
+
+// The command line, live: doctor checks the keys, audit --json scores the real account.
+const cli = (args: string[]) => spawnSync(process.execPath, [entry, ...args], { encoding: "utf8", env, timeout: 90000 });
+const doc = cli(["doctor"]);
+record("cli doctor exits 0 and verifies the keys", doc.status === 0 && /valid|accepted|verified/i.test(doc.stdout), doc.stdout + doc.stderr);
+const aud = cli(["audit", "--json"]);
+let score = -1;
+try {
+  score = (JSON.parse(aud.stdout) as { score: number }).score;
+} catch {
+  /* recorded below */
+}
+record("cli audit --json scores the live account", aud.status === 0 && score >= 0, `score ${score} ${aud.stderr}`);
+
 const passed = rows.filter((r) => r.pass).length;
 process.stdout.write(`\n${passed}/${rows.length} live checks passed\n`);
 if (passed !== rows.length) process.exitCode = 1;
