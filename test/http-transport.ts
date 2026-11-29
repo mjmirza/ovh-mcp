@@ -61,7 +61,7 @@ assert("no token, 401", (await raw("/mcp", {}, init)).status === 401);
 assert("a foreign Host header is refused (DNS rebinding)", (await raw("/mcp", { authorization: `Bearer ${h.token}`, host: "evil.example" }, init)).status === 403);
 assert("only /mcp is served", (await raw("/other", { authorization: `Bearer ${h.token}` }, init)).status === 404);
 assert("a request without a session that is not initialize is refused", (await raw("/mcp", { authorization: `Bearer ${h.token}` }, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }))).status === 400);
-assert("an unknown session id is refused", (await raw("/mcp", { authorization: `Bearer ${h.token}`, "mcp-session-id": "nope" }, JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" }))).status === 400);
+assert("an unknown or expired session id gets 404, so the client initializes again", (await raw("/mcp", { authorization: `Bearer ${h.token}`, "mcp-session-id": "nope" }, JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" }))).status === 404);
 assert("malformed JSON is refused cleanly", (await raw("/mcp", { authorization: `Bearer ${h.token}` }, "{not json")).status === 400);
 
 await c.close();

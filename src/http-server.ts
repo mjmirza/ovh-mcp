@@ -57,6 +57,8 @@ export async function startHttp(cfg: OvhConfig, opts: { port: number; token?: st
       const sid = req.headers["mcp-session-id"];
       const body = req.method === "POST" ? await readBody(req) : undefined;
       let transport = typeof sid === "string" ? sessions.get(sid) : undefined;
+      // The spec asks for 404 on an unknown session, so a client knows to initialize again.
+      if (!transport && typeof sid === "string") return reply(res, 404, "Session not found. Initialize again.");
       if (!transport) {
         if (req.method !== "POST" || !isInitializeRequest(body)) return reply(res, 400, "No valid session. Start with an initialize request.");
         const t = new StreamableHTTPServerTransport({
