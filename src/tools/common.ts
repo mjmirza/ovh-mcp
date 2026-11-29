@@ -1,5 +1,6 @@
 // Shared helpers for every tool: result text, the write guard, bounded fan-out, rights check.
 import { z } from "zod";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { hasCredentials, type ApiVersion, type OvhConfig } from "../config.js";
 import { ovhRequest } from "../http.js";
 import { classifyCost, classifyDestructive } from "../cost.js";
@@ -18,8 +19,22 @@ export function text(value: unknown, isError = false): ToolText {
 }
 
 // Only messages we wrote go back to the model; anything else could echo input or a secret.
+/** A stable code and one next step per HTTP status, so an agent can recover without guessing. */
+function remedy(status: number): { code: string; hint: string } | undefined {
+  if (status === 401) return { code: "OVH_AUTH", hint: "The keys are rejected or expired. Run npx ovh-mcp doctor, then npx ovh-mcp setup." };
+  if (status === 403) return { code: "OVH_FORBIDDEN", hint: "The credential lacks this right. Check ovh_account rules, or create a key that includes it." };
+  if (status === 404) return { code: "OVH_NOT_FOUND", hint: "Check the id or name. List the parent first, for example vps_list or cloud_projects." };
+  if (status === 409) return { code: "OVH_CONFLICT", hint: "A task is already running on it. Wait and retry." };
+  if (status === 429) return { code: "OVH_RATE_LIMIT", hint: "Rate limited. Wait a few seconds and retry with a smaller limit." };
+  if (status >= 500) return { code: "OVH_UPSTREAM", hint: "OVHcloud failed on its side. Retry later, and quote the query id to support." };
+  return undefined;
+}
+
 function errorText(err: unknown): string {
-  if (err instanceof OvhApiError) return `Error: ${oneLine(err.describe(), 400)}`;
+  if (err instanceof OvhApiError) {
+    const r = remedy(err.status);
+    return `Error: ${oneLine(err.describe(), 400)}${r ? ` [${r.code}] ${r.hint}` : ""}`;
+  }
   if (err instanceof Error && /^(path |unsupported HTTP method|needs |missing )/.test(err.message)) return `Error: ${oneLine(err.message, 200)}`;
   return "Error: the request failed before OVHcloud answered.";
 }
@@ -132,3 +147,25 @@ export async function subsidiary(cfg: OvhConfig, arg?: string): Promise<string> 
 }
 
 export const subsidiaryArg = z.string().regex(/^[A-Za-z]{2,4}$/).optional().describe("OVH subsidiary, for example DE or FR. Default from config or your account.");
+
+export type HumanAnswer = "accept" | "decline" | "unsupported";
+
+/**
+ * A second, human yes for a billed action, by MCP elicitation when the client supports it.
+ * It never replaces confirm. A client without elicitation, or OVH_MCP_ELICIT=0, returns unsupported.
+ */
+export async function askHuman(server: McpServer, message: string, env: NodeJS.ProcessEnv = process.env): Promise<HumanAnswer> {
+  if (env.OVH_MCP_ELICIT === "0") return "unsupported";
+  const low = server.server;
+  const el = low.getClientCapabilities()?.elicitation as { form?: object; url?: object } | undefined;
+  // An empty elicitation capability means form, per the spec; a URL-only client cannot show this form.
+  if (!el || (!el.form && el.url)) return "unsupported";
+  try {
+    const r = await low.elicitInput({ mode: "form", message, requestedSchema: { type: "object", properties: { proceed: { type: "boolean", title: "Proceed", description: "Yes places the billed action." } }, required: ["proceed"] } });
+    return r.action === "accept" && r.content?.proceed === true ? "accept" : "decline";
+  } catch {
+    return "decline";
+  }
+}
+
+export const HUMAN_DECLINED = "Refused. The person declined the confirmation prompt, so nothing was sent.";

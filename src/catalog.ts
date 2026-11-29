@@ -119,3 +119,10 @@ export async function cloudAddonPrices(cfg: OvhConfig, sub: string): Promise<Map
   }
   return out;
 }
+
+/** One addon's unrounded price per unit, for tiny per-GB-hour rates that four decimals hide. */
+export async function cloudAddonRate(cfg: OvhConfig, sub: string, code: string): Promise<{ rate: number; currency: string } | undefined> {
+  const c = await cached(cfg, "cloud", sub);
+  const p = ((c.addons ?? []) as Json[]).find((a) => a.planCode === code)?.pricings?.[0]?.price;
+  return typeof p === "number" ? { rate: p / 1e8, currency: c.locale?.currencyCode ?? "EUR" } : undefined;
+}

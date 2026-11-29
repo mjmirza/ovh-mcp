@@ -18,6 +18,11 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0
 
 /** Reads the bills of the last `months` months, newest first, capped at MAX_BILLS. */
 export async function fetchBills(cfg: OvhConfig, account: string, months = 24, now = Date.now()): Promise<BillSummary[]> {
+  return (await fetchBillsChecked(cfg, account, months, now)).bills;
+}
+
+/** Like fetchBills, plus how many listed bills could not be read, so a caller can say the data is partial. */
+export async function fetchBillsChecked(cfg: OvhConfig, account: string, months = 24, now = Date.now()): Promise<{ bills: BillSummary[]; unread: number }> {
   const from = new Date(now);
   from.setUTCMonth(from.getUTCMonth() - months);
   const ids = ((await ovhRequest(cfg, { path: "/me/bill", query: { "date.from": from.toISOString().slice(0, 10) } })) ?? []) as unknown[];
@@ -29,7 +34,9 @@ export async function fetchBills(cfg: OvhConfig, account: string, months = 24, n
       return undefined;
     }
   }));
-  return rows.filter((b): b is Json => !!b && typeof b.date === "string").map((b) => ({
+  const ok = rows.filter((b): b is Json => !!b && typeof b.date === "string");
+  const listed = Array.isArray(ids) ? ids.length : 0;
+  return { unread: rows.length - ok.length + Math.max(0, listed - MAX_BILLS), bills: ok.map((b) => ({
     account,
     billId: oneLine(b.billId, 40),
     date: b.date,
@@ -37,7 +44,7 @@ export async function fetchBills(cfg: OvhConfig, account: string, months = 24, n
     tax: round(num(b.tax?.value)),
     gross: round(num(b.priceWithTax?.value)),
     currency: b.priceWithoutTax?.currencyCode ?? "EUR",
-  }));
+  })) };
 }
 
 const money = (v: number, currency: string) => new Intl.NumberFormat("en-IE", { style: "currency", currency }).format(v);

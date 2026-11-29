@@ -14,6 +14,15 @@ type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-ex
 const get = (cfg: OvhConfig, path: string, query?: Query) => ovhRequest(cfg, { path, query }) as Promise<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** Optional sub-requests: a 404 (an option not ordered, say) becomes undefined, not a failure. */
+/** Like maybe, but a failure other than 404 says the state could not be read. */
+async function absentOr<T>(p: Promise<T>, absent: string): Promise<T | string> {
+  try {
+    return await p;
+  } catch (err) {
+    return (err as { status?: number })?.status === 404 ? absent : "unknown, it could not be read";
+  }
+}
+
 async function maybe<T>(p: Promise<T>): Promise<T | undefined> {
   try {
     return await p;
@@ -68,7 +77,7 @@ export function registerReadTools(server: McpServer, cfg: OvhConfig): void {
       maybe(get(cfg, `/vps/${s}/datacenter`)),
       maybe(get(cfg, `/vps/${s}/disks`)),
       maybe(get(cfg, `/vps/${s}/images/current`)),
-      maybe(get(cfg, `/vps/${s}/automatedBackup`)),
+      absentOr(get(cfg, `/vps/${s}/automatedBackup`), "not ordered"),
       maybe(get(cfg, `/vps/${s}/serviceInfos`)),
     ]);
     const disks = await fanOut(diskIds, 10, (id) => get(cfg, `/vps/${s}/disks/${seg(id)}`));
@@ -78,7 +87,7 @@ export function registerReadTools(server: McpServer, cfg: OvhConfig): void {
       ...(dc ? { datacenter: pick(dc, ["name", "longName", "country"]) } : {}),
       disks: disks.items.map((d: Json) => pick(d, ["id", "size", "type", "state"])),
       ...(image ? { image: pick(image, ["name", "id"]) } : {}),
-      automatedBackup: backup ? pick(backup, ["state", "rotation", "schedule"]) : "not ordered",
+      automatedBackup: typeof backup === "string" ? backup : pick(backup, ["state", "rotation", "schedule"]),
       ...(info ? { renewal: { expiration: info.expiration, automatic: info.renew?.automatic, period: info.renew?.period, engagedUpTo: info.engagedUpTo } } : {}),
     };
   });
@@ -113,11 +122,11 @@ export function registerReadTools(server: McpServer, cfg: OvhConfig): void {
   reg("vps_backup_info", "VPS backups and snapshot", "The automated backup state with its restore points, and the snapshot of a VPS, if any.", { service_name: name.describe("VPS service name."), verbose }, async (a) => {
     const s = seg(a.service_name);
     const [backup, points, snapshot] = await Promise.all([
-      maybe(get(cfg, `/vps/${s}/automatedBackup`)),
-      maybe(get(cfg, `/vps/${s}/automatedBackup/restorePoints`, { state: "available" })),
-      maybe(get(cfg, `/vps/${s}/snapshot`)),
+      absentOr(get(cfg, `/vps/${s}/automatedBackup`), "not ordered"),
+      absentOr(get(cfg, `/vps/${s}/automatedBackup/restorePoints`, { state: "available" }), "none"),
+      absentOr(get(cfg, `/vps/${s}/snapshot`), "none"),
     ]);
-    return { automatedBackup: backup ?? "not ordered", restorePoints: points ?? [], snapshot: snapshot ?? "none" };
+    return { automatedBackup: backup, restorePoints: points === "none" ? [] : points, snapshot };
   });
 
   reg("dedicated_servers", "Dedicated servers", "List your dedicated servers, or one in detail by name.", { service_name: name.optional().describe("One server by name."), limit: limitArg, verbose }, async (a) => {

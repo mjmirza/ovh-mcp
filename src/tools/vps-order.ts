@@ -5,7 +5,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { OvhConfig } from "../config.js";
 import { ovhRequest } from "../http.js";
 import { seg } from "../security.js";
-import { BILLED_OFF_MSG, READ_ONLY_MSG, fail, guard, subsidiary, subsidiaryArg, text } from "./common.js";
+import { BILLED_OFF_MSG, HUMAN_DECLINED, READ_ONLY_MSG, askHuman, fail, guard, subsidiary, subsidiaryArg, text } from "./common.js";
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -196,11 +196,19 @@ export function registerVpsOrderTools(server: McpServer, cfg: OvhConfig): void {
         const fresh = priceView(await call(cfg, "GET", `/order/cart/${c}/checkout`));
         const priceLine = `Current price: ${fresh.withoutTax} ${fresh.currency} without tax, ${fresh.withTax} ${fresh.currency} with tax.`;
         if (!cfg.allowBilled) return text(`${BILLED_OFF_MSG} ${priceLine}`, true);
+        if (!Number.isFinite(Number(fresh.withTax)) || fresh.withTax === undefined) return text("Refused. OVHcloud returned no price for this cart, so it cannot be matched to the quote. Run vps_quote again.", true);
         if (Math.abs(Number(fresh.withTax) - a.expected_total) > 0.005) {
           return text(`Refused. The price changed: vps_quote said ${a.expected_total}, the cart now costs ${fresh.withTax} ${fresh.currency} with tax. Run vps_quote again.`, true);
         }
         const refused = guard(cfg, { method: "POST", path: `/order/cart/${c}/checkout`, confirm: a.confirm, label: `Ordering cart ${a.cart_id}`, preview: priceLine });
         if (refused) return refused;
+        const asked = await askHuman(server, `Place a billed VPS order for ${fresh.withTax} ${fresh.currency} with tax?`);
+        if (asked === "decline") return text(HUMAN_DECLINED, true);
+        if (asked === "accept") {
+          // The person may answer minutes later, so the price is checked again before ordering.
+          const after = priceView(await call(cfg, "GET", `/order/cart/${c}/checkout`));
+          if (after.withTax === undefined || !Number.isFinite(Number(after.withTax)) || Math.abs(Number(after.withTax) - a.expected_total) > 0.005) return text(`Refused. The price changed while you were deciding: it is now ${after.withTax} ${after.currency} with tax. Run vps_quote again.`, true);
+        }
         const order = await call(cfg, "POST", `/order/cart/${c}/checkout`, { autoPayWithPreferredPaymentMethod: a.auto_pay === true, waiveRetractationPeriod: false });
         return text({
           orderId: order.orderId,
