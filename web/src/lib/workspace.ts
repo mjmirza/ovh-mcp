@@ -11,9 +11,3 @@ export function pickWorkspace(remembered: string | null, available: ReadonlyArra
   const known = remembered !== null && available.some((w) => w.name === remembered);
   return { target: known ? remembered : undefined, stale: remembered !== null && !known };
 }
-
-/** Where a write (like Add project) lands: the workspace the person selected, not the one last drawn. */
-export function activeWorkspace(selected: string | null, available: ReadonlyArray<{ name: string }>): string | undefined {
-  if (selected !== null && available.some((w) => w.name === selected)) return selected;
-  return available[0]?.name;
-}

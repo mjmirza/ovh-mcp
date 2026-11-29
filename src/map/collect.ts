@@ -21,7 +21,7 @@ export const ACCOUNT_CONCURRENCY = 4;
 const MAX_PER_LIST = 500;
 const DAY_MS = 86_400_000;
 const HOURS_PER_MONTH = 730;
-export const SERVICES_PROJECT = "Services";
+const SERVICES_PROJECT = "Services";
 /** Transfer lock states that protect a domain. Anything else means it can be moved away. */
 const LOCK_OK = new Set(["locked", "locking", "unavailable"]);
 
@@ -103,7 +103,7 @@ export function billingFlags(name: string, s: ServiceBilling | undefined, now: n
 }
 
 /** Everything one account contains, as nodes and edges. Exported for tests. */
-export async function collectAccount(ref: AccountRef, now = Date.now()): Promise<{ nodes: MapNode[]; edges: MapEdge[]; errors: Array<{ project: string; account: string; error: string }>; currency: string; cut: string[] }> {
+async function collectAccount(ref: AccountRef, now = Date.now()): Promise<{ nodes: MapNode[]; edges: MapEdge[]; errors: Array<{ project: string; account: string; error: string }>; currency: string; cut: string[] }> {
   const { cfg, name: acct } = ref;
   const cut: string[] = [];
   const nodes: MapNode[] = [];

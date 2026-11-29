@@ -5,7 +5,7 @@ import { relationsByNode } from "./relations";
 import type { LayoutPlan } from "./dagre-run";
 
 export type Direction = "LR" | "TB";
-export type View = "hierarchy" | "connections";
+type View = "hierarchy" | "connections";
 
 export interface CardData extends Record<string, unknown> {
   node: MapNode;
@@ -44,7 +44,7 @@ export interface BuildResult {
   hostOf: Map<string, string>;
 }
 
-export interface FlowOptions {
+interface FlowOptions {
   view: View;
   direction: Direction;
   collapsed: Set<string>;

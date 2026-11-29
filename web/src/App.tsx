@@ -60,7 +60,7 @@ import { runDagre } from "@/lib/dagre-run";
 import { useLiveStatus, type LiveLookup } from "@/lib/live";
 import { CheckedAgo } from "@/components/LiveStatus";
 import { relationsByNode } from "@/lib/relations";
-import { activeWorkspace, loadSequencer, pickWorkspace } from "@/lib/workspace";
+import { loadSequencer, pickWorkspace } from "@/lib/workspace";
 import { KIND_LABEL } from "@/lib/format";
 import type { InfraGraph, MapNode, Meta, NodeKind, WorkspaceSummary } from "@/lib/types";
 

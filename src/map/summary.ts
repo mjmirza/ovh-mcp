@@ -4,7 +4,7 @@ import { DATA_FENCE, oneLine } from "../text.js";
 import { capText } from "../format.js";
 
 /** Projects and notes listed by name. The rest are counted, the map shows every one. */
-export const SUMMARY_PROJECTS = 20;
+const SUMMARY_PROJECTS = 20;
 const SUMMARY_CAVEATS = 12;
 
 const fmt = (v: number | null, cur: string) =>

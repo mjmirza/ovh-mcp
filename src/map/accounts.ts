@@ -44,8 +44,8 @@ export function cleanLabel(s: unknown): string {
   return oneLine(s, MAX_LABEL);
 }
 
-export const defaultWorkspace = (env: NodeJS.ProcessEnv = process.env): string => cleanLabel(env.OVH_WORKSPACE_NAME) || DEFAULT_WORKSPACE;
-export const defaultAccount = (env: NodeJS.ProcessEnv = process.env): string => cleanLabel(env.OVH_ACCOUNT_NAME) || "Main account";
+const defaultWorkspace = (env: NodeJS.ProcessEnv = process.env): string => cleanLabel(env.OVH_WORKSPACE_NAME) || DEFAULT_WORKSPACE;
+const defaultAccount = (env: NodeJS.ProcessEnv = process.env): string => cleanLabel(env.OVH_ACCOUNT_NAME) || "Main account";
 
 function valid(a: unknown): a is StoredAccount {
   if (!a || typeof a !== "object") return false;

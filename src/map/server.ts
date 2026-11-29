@@ -17,7 +17,7 @@ import type { SpendReport } from "./spend.js";
 import type { InfraGraph } from "./types.js";
 
 /** 43410 is unassigned in the IANA registry and clear of the hetzner-mcp map port. */
-export const DEFAULT_MAP_PORT = 43410;
+const DEFAULT_MAP_PORT = 43410;
 const HOST = "127.0.0.1";
 const MIN_REFRESH_MS = 10_000;
 const CACHE_MS = 60_000;
@@ -28,7 +28,7 @@ const WEB_DIR = fileURLToPath(new URL("../web/", import.meta.url));
 const WEB_FALLBACK = fileURLToPath(new URL("../../dist/web/", import.meta.url));
 const ASSET = /^\/assets\/[A-Za-z0-9._-]+\.(js|css|svg|woff2)$/;
 const TYPES: Record<string, string> = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8" };
-export const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 export const KEY_HEADER = "x-ovhmap";
 
 export interface MapServerHandle {
@@ -47,7 +47,7 @@ class HttpError extends Error {
 
 let running: MapServerHandle | undefined;
 
-export function mapPortFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+function mapPortFromEnv(env: NodeJS.ProcessEnv = process.env): number {
   const n = Number(env.OVH_MCP_MAP_PORT);
   return Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : DEFAULT_MAP_PORT;
 }

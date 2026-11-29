@@ -67,7 +67,7 @@ export interface LiveView {
 }
 
 /** Merges the latest poll over the graph. A failed poll keeps the last known value but marks it stale. */
-export function liveOf(n: MapNode, snap: StatusSnapshot | null, failed: boolean): LiveView | null {
+function liveOf(n: MapNode, snap: StatusSnapshot | null, failed: boolean): LiveView | null {
   if (!LIVE_KINDS.has(n.kind)) return null;
   const projectFailed = !!snap?.failedProjects.includes(projectOf(n));
   const entry = snap && !projectFailed && snap.entries[n.id] ? snap.entries[n.id]! : { status: n.status };
@@ -84,7 +84,7 @@ export interface Rollup {
 }
 
 /** One line for a project card, from its servers only. null when the project has none. */
-export function rollup(views: LiveView[]): Rollup | null {
+function rollup(views: LiveView[]): Rollup | null {
   if (!views.length) return null;
   const total = views.length;
   const count = (...s: LiveState[]) => views.filter((v) => s.includes(v.known)).length;

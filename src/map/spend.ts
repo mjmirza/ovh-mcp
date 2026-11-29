@@ -9,7 +9,7 @@ import type { InfraGraph } from "./types.js";
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** One bill, reduced to what the history needs. No PDF link, no password, no address. */
-export type { BillSummary, SpendMonth, SpendReport } from "./spend-types.js";
+export type { BillSummary, SpendReport } from "./spend-types.js";
 import type { BillSummary, SpendMonth, SpendReport } from "./spend-types.js";
 
 const MAX_BILLS = 240;

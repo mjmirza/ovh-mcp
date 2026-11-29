@@ -45,7 +45,7 @@ const DAY = 86_400_000;
 /** Reads the map, audit and spend need. A credential missing one of them sees part of the account. */
 const NEEDED_READS = ["/me", "/vps", "/cloud/project", "/dedicated/server", "/ip", "/services", "/me/bill"];
 
-export function ruleMatches(rules: Rule[], method: string, path: string): boolean {
+function ruleMatches(rules: Rule[], method: string, path: string): boolean {
   return rules.some((r) => {
     if (r.method.toUpperCase() !== method) return false;
     const re = new RegExp("^" + r.path.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$");

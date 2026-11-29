@@ -176,7 +176,7 @@ export function mergeServerIntoConfig(
 }
 
 /** True if a parsed config already has an ovh server under the client's key. */
-export function hasOvhServer(
+function hasOvhServer(
   existing: unknown,
   configKey: "mcpServers" | "servers" = "mcpServers",
   serverName = "ovh",

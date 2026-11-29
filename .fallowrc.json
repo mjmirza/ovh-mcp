@@ -1,0 +1,36 @@
+{
+  "entry": [
+    "scripts/check-release-tag.mjs",
+    "scripts/capture-map.ts",
+    "scripts/capture-setup.ts",
+    "scripts/capture-terminal.ts",
+    "scripts/doctor-sample.ts",
+    "test/api-shape.ts",
+    "test/audit.ts",
+    "test/cli.ts",
+    "test/http.ts",
+    "test/live-validate.ts",
+    "test/map.ts",
+    "test/release-tag.ts",
+    "test/safety-guards.ts",
+    "test/setup.ts",
+    "test/spend.ts",
+    "test/token-budget.ts",
+    "test/workspaces.ts"
+  ],
+  "ignorePatterns": [
+    "dist/**"
+  ],
+  "ignoreExports": [
+    {
+      "file": "web/src/components/ui/**",
+      "exports": [
+        "*"
+      ]
+    }
+  ],
+  "supportEntry": [
+    "web/src/main.tsx",
+    "web/vite.config.ts"
+  ]
+}

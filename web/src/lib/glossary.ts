@@ -59,14 +59,14 @@ export function explainLocation(code: string | undefined | null): string | null 
   return p ? `${code} is an OVHcloud data center in ${p.city}, ${p.country} (${p.zone}).` : null;
 }
 
-export function familyOf(type: string | undefined | null): string | null {
+function familyOf(type: string | undefined | null): string | null {
   if (!type) return null;
   const hit = FAMILIES.find(([prefix]) => type.toLowerCase().startsWith(prefix));
   return hit ? hit[1] : null;
 }
 
 /** "2 vCPU · 4 GB RAM · 40 GB disk" from a server node's details, or null when unknown. */
-export function specLine(n: MapNode): string | null {
+function specLine(n: MapNode): string | null {
   const d = n.details;
   const bits: string[] = [];
   if (typeof d.cores === "number") bits.push(`${d.cores} vCPU`);

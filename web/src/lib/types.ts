@@ -1,4 +1,4 @@
-export type { InfraGraph, MapNode, MapEdge, NodeKind, Flag, Finding } from "../../../src/map/types";
+export type { InfraGraph, MapNode, MapEdge, NodeKind } from "../../../src/map/types";
 
 export interface Meta {
   mode: "live" | "demo";
