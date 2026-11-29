@@ -53,7 +53,8 @@ await read("vrack_list");
 await read("domains");
 await read("domains", { kind: "zones" });
 for (const kind of ["orders", "bills", "services"]) await read("billing", { kind });
-await read("ovh_request", { path: "/vps/datacenter" }, (t) => t.includes('"count"'));
+// GET /vps/datacenter answered HTTP 500 for every client on 2026-11-29, so a stable list is used.
+await read("ovh_request", { path: "/order/cart" }, (t) => t.includes('"count"'));
 await read("ovh_request", { api: "v2", path: "/location" }, (t) => t.includes('"count"'));
 
 await missing("vps_get", { service_name: NOPE });
