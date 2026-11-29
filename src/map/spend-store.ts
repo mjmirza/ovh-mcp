@@ -1,5 +1,5 @@
 // The local spend history: bill totals merged by account and bill id, owner-only file.
-// Keeps months visible after OVHcloud's own list moves on. A corrupt file reads as empty.
+// Keeps months visible after the OVHcloud bill list moves on. A corrupt file reads as empty.
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";

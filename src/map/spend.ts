@@ -89,7 +89,7 @@ export function spendReport(graph: InfraGraph, bills: BillSummary[], now = new D
     notes: [
       "Bill totals come from OVHcloud and are exact. A bill is dated when it is issued, so prepaid periods land in the month they were billed.",
       "The run rate is the map's estimate from renewal and catalog prices, net of VAT.",
-      "Bills are kept on this computer as totals only (id, date, amounts), so the history stays visible after OVHcloud's own list moves on.",
+      "Bills are kept on this computer as totals only (id, date, amounts), so the history stays visible after the OVHcloud bill list moves on.",
     ],
   };
 }

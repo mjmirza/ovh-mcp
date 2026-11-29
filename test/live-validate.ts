@@ -31,7 +31,7 @@ async function read(name: string, args: Record<string, unknown> = {}, check?: (t
   return t;
 }
 
-/** A tool pointed at a resource that does not exist must fail cleanly with OVH's 404 and a query id. */
+/** A tool pointed at a resource that does not exist must fail cleanly with the OVH API 404 and a query id. */
 async function missing(name: string, args: Record<string, unknown>): Promise<void> {
   const r = await call(name, args);
   const t = textOf(r);

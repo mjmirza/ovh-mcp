@@ -7,7 +7,7 @@ import { money, visible } from "@/lib/format";
 import { api } from "@/lib/api";
 import type { SpendReport } from "../../../src/map/spend-types";
 
-// Spend history from OVHcloud's own bills, month by month, next to the map's estimate of today.
+// Spend history from the OVHcloud bills, month by month, next to the map's estimate of today.
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const monthName = (key: string) => {
   const [y, m] = key.split("-");

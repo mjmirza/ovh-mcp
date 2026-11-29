@@ -1,4 +1,4 @@
-// Plain-language names for OVHcloud's short location and plan codes. Locations checked against
+// Plain-language names for the short OVHcloud location and plan codes. Locations checked against
 // the v2 /location list on 2026-11-29; plan families from the public cloud catalog.
 import type { MapNode } from "./types";
 
@@ -56,7 +56,7 @@ export function cityName(code: string | undefined | null): string | null {
 export function explainLocation(code: string | undefined | null): string | null {
   if (!code) return null;
   const p = LOCATIONS[cityCode(code)];
-  return p ? `${code} is OVHcloud's data center in ${p.city}, ${p.country} (${p.zone}).` : null;
+  return p ? `${code} is an OVHcloud data center in ${p.city}, ${p.country} (${p.zone}).` : null;
 }
 
 export function familyOf(type: string | undefined | null): string | null {
