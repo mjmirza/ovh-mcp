@@ -38,7 +38,8 @@ const DESTRUCTIVE_V1: Array<[RegExp, string]> = [
   [/^\/vps\/[^/]+\/automatedbackup\/detachbackup$/, "detaches a mounted backup"],
   [/^\/cloud\/project\/[^/]+\/instance\/[^/]+\/(reboot|reinstall|rescuemode|stop|shelve|resume)$/, "interrupts or wipes the Public Cloud instance"],
   [/^\/dedicated\/server\/[^/]+\/(reboot|install\/start|reinstall)$/, "reboots or reinstalls the dedicated server"],
-  [/^\/ip\/[^/]+\/move$/, "moves the IP to another service, which reroutes its traffic"],
+  // An IP block such as 1.2.3.4/32 arrives encoded and is unescaped here, so it may span two segments.
+  [/^\/ip\/[^/]+(\/\d{1,3})?\/move$/, "moves the IP to another service, which reroutes its traffic"],
   [/^\/domain\/zone\/[^/]+\/(reset|import)$/, "replaces the DNS records of the zone"],
   [/^\/domain\/[^/]+\/nameservers\/update$/, "changes where the domain is served from"],
   [/^\/me\/api\/credential\/[^/]+$/, "changes an API credential"],
