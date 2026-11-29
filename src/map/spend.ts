@@ -9,39 +9,8 @@ import type { InfraGraph } from "./types.js";
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** One bill, reduced to what the history needs. No PDF link, no password, no address. */
-export interface BillSummary {
-  account: string;
-  billId: string;
-  date: string;
-  net: number;
-  tax: number;
-  gross: number;
-  currency: string;
-}
-
-export interface SpendMonth {
-  month: string;
-  net: number;
-  tax: number;
-  gross: number;
-  bills: number;
-}
-
-export interface SpendReport {
-  source: "live" | "sample";
-  currency: string;
-  generatedAt: string;
-  months: SpendMonth[];
-  /** The map's estimate of what the estate costs per month today. */
-  runRate: number;
-  /** Mean net of the last three finished months with bills. */
-  recentAverage: number | null;
-  /** Change of the last finished month against the one before, in percent. */
-  lastChange: number | null;
-  biggestBills: Array<{ account: string; billId: string; date: string; net: number }>;
-  summary: string;
-  notes: string[];
-}
+export type { BillSummary, SpendMonth, SpendReport } from "./spend-types.js";
+import type { BillSummary, SpendMonth, SpendReport } from "./spend-types.js";
 
 const MAX_BILLS = 240;
 const round = (n: number) => Math.round(n * 100) / 100;
