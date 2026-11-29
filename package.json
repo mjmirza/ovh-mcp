@@ -6,17 +6,46 @@
   "license": "SEE LICENSE IN LICENSE",
   "author": "Mirza Iqbal",
   "homepage": "https://github.com/mjmirza/ovh-mcp#readme",
-  "repository": { "type": "git", "url": "git+https://github.com/mjmirza/ovh-mcp.git" },
-  "bugs": { "url": "https://github.com/mjmirza/ovh-mcp/issues" },
-  "keywords": ["mcp", "model-context-protocol", "ovh", "ovhcloud", "vps", "public-cloud", "dedicated-server", "infrastructure", "claude", "ai-agent"],
-  "bin": { "ovh-mcp": "dist/index.js" },
-  "files": ["dist/**/*.js", "LICENSE", "README.md"],
-  "engines": { "node": ">=18.18.0" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mjmirza/ovh-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mjmirza/ovh-mcp/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ovh",
+    "ovhcloud",
+    "vps",
+    "public-cloud",
+    "dedicated-server",
+    "infrastructure",
+    "claude",
+    "ai-agent"
+  ],
+  "bin": {
+    "ovh-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist/**/*.js",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.18.0"
+  },
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc && chmod +x dist/index.js",
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:offline": "tsx test/http.ts && tsx test/safety-guards.ts && tsx test/api-shape.ts && tsx test/token-budget.ts",
+    "test:safety": "tsx test/safety-guards.ts",
+    "validate:live": "npm run build && tsx test/live-validate.ts",
+    "hygiene": "fallow dead-code",
+    "prepublishOnly": "npm run build && npm run test:offline"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -25,6 +54,7 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "fallow": "^3.51.0"
   }
 }
