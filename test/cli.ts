@@ -16,6 +16,7 @@ const run = (args: string[]) => spawnSync(process.execPath, ["--import", "tsx", 
 const help = run(["help"]);
 assert("help: lists setup, doctor, map, audit and accounts", help.status === 0 && ["setup", "doctor", "map", "audit", "accounts"].every((c) => help.stdout.includes(`    ${c}`)));
 assert("version: prints the package version", /^\d+\.\d+\.\d+\n$/.test(run(["--version"]).stdout));
+assert("map --help and audit --help print usage, start nothing", run(["map", "--help"]).stdout.startsWith("Usage: ovh-mcp map") && run(["audit", "--help"]).stdout.startsWith("Usage: ovh-mcp audit"));
 const map = run(["map"]);
 assert("map: with no keys anywhere it explains setup and the demo, exit 1", map.status === 1 && map.stderr.includes("npx ovh-mcp setup") && map.stderr.includes("--demo"));
 const doc = run(["doctor"]);

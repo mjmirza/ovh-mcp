@@ -24,6 +24,10 @@ export function auditSummary(r: AuditReport, currency = "EUR", top = 5): string 
 }
 
 export async function runAudit(argv: string[]): Promise<number> {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write("Usage: ovh-mcp audit [--demo] [--json] [--out report.md] [--fail-on critical|high]\n");
+    return 0;
+  }
   const demo = argv.includes("--demo");
   const outIdx = argv.indexOf("--out");
   const out = outIdx >= 0 ? argv[outIdx + 1] : undefined;

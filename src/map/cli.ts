@@ -40,6 +40,10 @@ export function mapEnvironment(env: NodeJS.ProcessEnv = process.env, targets: Cl
 }
 
 export async function runMap(argv: string[]): Promise<number> {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write("Usage: ovh-mcp map [--open] [--demo] [--port N]\n  Local, read-only map of every service and its monthly cost. Default http://127.0.0.1:43410\n");
+    return 0;
+  }
   const demo = argv.includes("--demo");
   const portArg = argv[argv.indexOf("--port") + 1];
   const port = argv.includes("--port") && /^\d+$/.test(portArg ?? "") ? Number(portArg) : undefined;
