@@ -30,6 +30,8 @@
   },
   "files": [
     "dist/**/*.js",
+    "!dist/map/types.js",
+    "!dist/map/spend-types.js",
     "dist/web/index.html",
     "dist/web/assets/*",
     "LICENSE",
