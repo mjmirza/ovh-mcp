@@ -157,7 +157,7 @@ export function registerWriteTools(server: McpServer, cfg: OvhConfig): void {
     if (cfg.readOnly) return text(READ_ONLY_MSG, true);
     const path = `/order/upgrade/vps/${seg(a.service_name)}/${seg(a.plan_code)}`;
     let preview = "";
-    if (a.confirm !== true) {
+    if (a.confirm !== true || cfg.allowBilled) {
       const q = await maybe(call(cfg, "GET", path, undefined, { quantity: 1 }));
       const p = q?.order?.prices;
       if (p) preview = `Price: ${p.withoutTax?.text} without tax, ${p.withTax?.text} with tax.`;

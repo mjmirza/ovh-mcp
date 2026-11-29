@@ -119,7 +119,7 @@ export function registerOpsTools(server: McpServer, cfg: OvhConfig): void {
     const p = seg(a.project);
     const path = a.kind === "instance" ? `/cloud/project/${p}/instance/${seg(a.id)}/snapshot` : `/cloud/project/${p}/volume/${seg(a.id)}/snapshot`;
     let preview = "";
-    if (a.confirm !== true) {
+    if (a.confirm !== true || cfg.allowBilled) {
       const code = a.kind === "instance" ? "snapshot.consumption" : "volume.snapshot.consumption";
       const r = await cloudAddonRate(cfg, await subsidiary(cfg), code).catch(() => undefined);
       preview = r ? `Catalog rate ${r.rate} ${r.currency} per GB per hour (${code}), about ${Math.round(r.rate * 730 * 1e4) / 1e4} ${r.currency} per GB per month, net of VAT.` : "Billed per GB stored. Check the public catalog for the rate.";
@@ -202,7 +202,12 @@ export function registerOpsTools(server: McpServer, cfg: OvhConfig): void {
     if (a.confirm !== true) return text(`DNS GUARD. ${work.length} change(s) to ${a.zone}. Re-run with confirm set to true. ${JSON.stringify({ plan_id: id, steps: work })}`, true);
     const done: string[] = [];
     for (const s of work) {
-      await applyStep(z0, s); // BESTPRACTICE_OK changes to one zone run in order so a failure stops cleanly
+      try {
+        await applyStep(z0, s); // BESTPRACTICE_OK changes to one zone run in order so a failure stops cleanly
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        return text(`Stopped at ${s.op} ${s.fieldType} ${s.subDomain || "@"} ${s.target}: ${why} ${JSON.stringify({ zone: a.zone, applied: done.length, done, refreshed: false })} The applied changes are staged, not yet published. Run dns_plan again, then dns_apply with the new plan_id; it plans only what is left and publishes the zone at the end.`, true);
+      }
       done.push(`${s.op} ${s.fieldType} ${s.subDomain || "@"} ${s.target}`);
     }
     await call(cfg, "POST", `/domain/zone/${z0}/refresh`);

@@ -188,6 +188,15 @@ assert("a failed record read stops dns_apply before any write", denied.isError &
 mockFetch([on("GET", "/domain/zone/example.com", { name: "example.com" }), on("GET", "/domain/zone/example.com/record", Array.from({ length: 501 }, (_, i) => i + 1))]);
 const tooMany = await full.call("dns_plan", { zone: "example.com", records: [{ fieldType: "A", subDomain: "www", target: "10.0.0.1" }] });
 assert("more records than the plan can hold is an error, not a partial plan", tooMany.isError && tooMany.text.includes("501") && sent.filter((s) => /record\/\d+$/.test(s.path)).length === 0);
+let nthPost = 0;
+mockFetch([
+  on("GET", "/domain/zone/example.com", { name: "example.com" }),
+  on("GET", "/domain/zone/example.com/record", []),
+  on("POST", "/domain/zone/example.com/record", () => (++nthPost === 1 ? { id: 1 } : { status: 500, body: { message: "boom" } })),
+  on("POST", "/domain/zone/example.com/refresh", null),
+]);
+const half = await full.call("dns_apply", { zone: "example.com", records: [{ fieldType: "A", subDomain: "a", target: "10.0.0.1" }, { fieldType: "A", subDomain: "b", target: "10.0.0.2" }], confirm: true });
+assert("a failed step reports what was already applied and how to finish", half.isError && half.text.includes('"applied":1') && half.text.includes("create A a 10.0.0.1") && half.text.includes("not yet published") && half.text.includes("dns_plan again") && posts(/\/refresh$/).length === 0);
 const ro = await client(cfgWith({ OVH_MCP_READONLY: "1" }));
 assert("read-only mode refuses dns_apply", (await ro.call("dns_apply", { ...want, confirm: true })).text.includes("read-only"));
 
@@ -235,9 +244,10 @@ await billed.call("cloud_snapshot", { project: "p", kind: "instance", id: "i1", 
 assert("instance snapshot body is ProjectInstanceSnapshotCreation (snapshotName)", Object.keys(JSON.parse(posts(/instance\/i1\/snapshot$/)[0]!.body)).join() === "snapshotName");
 
 // 6. Elicitation: a client that supports it gets asked; decline sends nothing.
-mockFetch([on("POST", /\/snapshot$/, { id: "snap" })]);
+mockFetch([on("POST", /\/snapshot$/, { id: "snap" }), on("GET", "/order/catalog/public/cloud", { locale: { currencyCode: "EUR" }, addons: [{ planCode: "volume.snapshot.consumption", pricings: [{ price: 5900 }] }] })]);
 const declining = await elicitingClient(billedCfg, "decline");
 const d1 = await declining.call("cloud_snapshot", { project: "p", kind: "volume", id: "v1", snapshot_name: "n", confirm: true });
+assert("the snapshot question carries the catalog rate", declining.question().includes("0.000059 EUR per GB per hour"));
 assert("elicitation decline refuses the billed action and sends nothing", d1.isError && d1.text.includes("declined") && declining.asked() === 1 && posts(/snapshot/).length === 0);
 const unticked = await elicitingClient(billedCfg, "accept", false);
 assert("accept without ticking proceed is still a no", (await unticked.call("cloud_snapshot", { project: "p", kind: "volume", id: "v1", snapshot_name: "n", confirm: true })).isError && posts(/snapshot/).length === 0);
@@ -246,6 +256,13 @@ const ok = await accepting.call("cloud_snapshot", { project: "p", kind: "volume"
 assert("elicitation accept proceeds once", !ok.isError && accepting.asked() === 1 && posts(/snapshot/).length === 1);
 const noConfirmElicit = await accepting.call("cloud_snapshot", { project: "p", kind: "volume", id: "v1", snapshot_name: "n" });
 assert("elicitation never replaces confirm: no confirm, no prompt, no write", noConfirmElicit.isError && accepting.asked() === 1 && posts(/snapshot/).length === 1);
+mockFetch([
+  on("GET", /\/order\/upgrade\/vps\/v\/p$/, { order: { prices: { withoutTax: { text: "10.00 EUR" }, withTax: { text: "12.00 EUR" } } } }),
+  on("POST", /\/order\/upgrade\/vps\/v\/p$/, { order: {} }),
+]);
+const upDecline = await elicitingClient(billedCfg, "decline");
+const up = await upDecline.call("vps_upgrade", { service_name: "v", plan_code: "p", confirm: true });
+assert("vps_upgrade asks the person with the price, and a decline orders nothing", up.isError && up.text.includes("declined") && upDecline.question().includes("12.00 EUR with tax") && posts(/upgrade/).length === 0);
 mockFetch([
   on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote" }),
   on("GET", `/order/cart/${CART}/checkout`, { prices: {} }),
