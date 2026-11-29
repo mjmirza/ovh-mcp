@@ -6,13 +6,12 @@ import {
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
-  applyNodeChanges,
+  NodeChangeset,
   getNodesBounds,
   getViewportForBounds,
   useReactFlow,
-  useStore,
+  useViewportStore,
   type Node,
-  type NodeChange,
 } from "@xyflow/react";
 import {
   ArrowDataTransferHorizontalIcon,
@@ -138,8 +137,8 @@ function MapBoard({ graph, view, direction, collapsed, focus, selected, onSelect
   fitKey: string;
 }) {
   const flow = useReactFlow();
-  const width = useStore((st) => st.width);
-  const height = useStore((st) => st.height);
+  const width = useViewportStore((st) => st.width);
+  const height = useViewportStore((st) => st.height);
   // Fit the whole map only while the text stays readable. Past that, stop at 75% zoom and start
   // at the top-left of the tree, so a large estate scrolls instead of shrinking to specks.
   const fitReadable = useCallback(
@@ -223,8 +222,10 @@ function MapBoard({ graph, view, direction, collapsed, focus, selected, onSelect
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [measuredOnce]);
 
-  const onNodesChange = useCallback((changes: NodeChange<Node<CardData>>[]) => {
-    setNodes((ns) => applyNodeChanges(changes.filter((c) => c.type === "position" || c.type === "dimensions"), ns));
+  const onNodesChange = useCallback((changeset: NodeChangeset<Node<CardData>>) => {
+    const changes = changeset.toArray();
+    const kept = new NodeChangeset<Node<CardData>>(changes.filter((c) => c.type === "position" || c.type === "dimensions"));
+    setNodes((ns) => kept.applyTo(ns));
     const measured = changes.filter((c) => c.type === "dimensions" && c.dimensions);
     if (!measured.length) return;
     setHeights((old) => {
