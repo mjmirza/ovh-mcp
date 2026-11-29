@@ -455,6 +455,8 @@ const bk3 = json((await full.call("backups_overview", { project: "p" })).text);
 assert("an unreadable instance list makes the backup report partial, not empty and clean", bk3.partial === true && bk3.unreadable.includes("instances of p"));
 mockFetch([on("GET", "/vps", []), on("GET", /\/cloud\/project\/gone\//, { status: 404, body: { message: "not found" } })]);
 assert("a project that cannot be found is partial, never a clean empty report", json((await full.call("backups_overview", { project: "gone" })).text).partial === true);
+mockFetch([on("GET", "/vps", []), on("GET", "/cloud/project", Array.from({ length: 11 }, (_, i) => `q${i}`)), on("GET", /\/instance$|\/volume$|\/volume\/snapshot$/, [])]);
+assert("backups_overview says when it skipped projects past the tenth", json((await full.call("backups_overview", { limit: 500 })).text).truncated.includes("projects 10 of 11"));
 mockFetch([on("GET", "/vps", []), on("GET", "/cloud/project/p/instance", Array.from({ length: 3 }, (_, i) => ({ id: `i${i}`, name: `n${i}` }))), on("GET", "/cloud/project/p/snapshot", []), on("GET", "/cloud/project/p/volume", []), on("GET", "/cloud/project/p/volume/snapshot", [])]);
 const bk4 = json((await full.call("backups_overview", { project: "p", limit: 2 })).text);
 assert("backups_overview says when it checked only part of the instances", bk4.checked === 2 && bk4.truncated.includes("2 of 3"));

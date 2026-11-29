@@ -270,6 +270,7 @@ export function registerFinopsTools(server: McpServer, cfg: OvhConfig): void {
     });
     out.push(...vps.items);
     const projects = (a.project ? [a.project] : await list("/cloud/project", "the Public Cloud project list")) as string[];
+    if (projects.length > 10) truncated.push(`projects 10 of ${projects.length}, pass project for the rest`);
     const perProject = await Promise.all(projects.slice(0, 10).map(async (pid) => {
       const p = seg(pid);
       const [inst, vols, vsnaps] = await Promise.all([list(`/cloud/project/${p}/instance`, `instances of ${pid}`), list(`/cloud/project/${p}/volume`, `volumes of ${pid}`), probe(get(cfg, `/cloud/project/${p}/volume/snapshot`))]);

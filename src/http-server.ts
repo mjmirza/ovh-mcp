@@ -41,6 +41,9 @@ function readBody(req: IncomingMessage): Promise<unknown> {
 const sameToken = (given: string, want: string) => given.length === want.length && timingSafeEqual(Buffer.from(given), Buffer.from(want));
 
 /** Starts the HTTP transport on 127.0.0.1. The token is OVH_MCP_HTTP_TOKEN (24+ characters) or random. */
+/** Host headers accepted on the loopback port. Clients drop ":80", so the bare host counts there. */
+export const allowedHostsFor = (port: number): string[] => [`127.0.0.1:${port}`, `localhost:${port}`, ...(port === 80 ? ["127.0.0.1", "localhost"] : [])];
+
 export async function startHttp(cfg: OvhConfig, opts: { port: number; token?: string; env?: NodeJS.ProcessEnv }): Promise<HttpHandle> {
   if (opts.token !== undefined && opts.token.length < 24) throw new Error("OVH_MCP_HTTP_TOKEN must be at least 24 characters. Unset it to get a random one.");
   const token = opts.token ?? randomBytes(24).toString("hex");
@@ -64,7 +67,7 @@ export async function startHttp(cfg: OvhConfig, opts: { port: number; token?: st
         const t = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           enableDnsRebindingProtection: true,
-          allowedHosts: [`127.0.0.1:${port}`, `localhost:${port}`],
+          allowedHosts: allowedHostsFor(port),
           onsessioninitialized: (id) => void sessions.set(id, t),
         });
         t.onclose = () => {

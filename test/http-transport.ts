@@ -3,7 +3,7 @@
 import { request } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { startHttp } from "../src/http-server.js";
+import { allowedHostsFor, startHttp } from "../src/http-server.js";
 import { assert, cfgWith, done } from "./helpers.js";
 
 const h = await startHttp(cfgWith(), { port: 0, token: "t".repeat(32), env: {} });
@@ -62,6 +62,7 @@ assert("a foreign Host header is refused (DNS rebinding)", (await raw("/mcp", { 
 assert("only /mcp is served", (await raw("/other", { authorization: `Bearer ${h.token}` }, init)).status === 404);
 assert("a request without a session that is not initialize is refused", (await raw("/mcp", { authorization: `Bearer ${h.token}` }, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }))).status === 400);
 assert("an unknown or expired session id gets 404, so the client initializes again", (await raw("/mcp", { authorization: `Bearer ${h.token}`, "mcp-session-id": "nope" }, JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" }))).status === 404);
+assert("on port 80 the bare host is accepted, since clients drop :80", allowedHostsFor(80).includes("127.0.0.1") && !allowedHostsFor(43411).includes("127.0.0.1"));
 assert("malformed JSON is refused cleanly", (await raw("/mcp", { authorization: `Bearer ${h.token}` }, "{not json")).status === 400);
 
 await c.close();
