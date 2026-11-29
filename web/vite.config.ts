@@ -20,7 +20,7 @@ export default defineConfig({
     rollupOptions: {
       // xyflow 13 pulls react-compiler-runtime, whose "use no memo" directive is meaningless in a bundle.
       onLog(level, log, handler) {
-        if (log.code === "MODULE_LEVEL_DIRECTIVE" && String(log.id ?? log.message).includes("react-compiler-runtime")) return;
+        if (log.code === "MODULE_LEVEL_DIRECTIVE" && /node_modules\/react-compiler-runtime\//.test(String(log.id ?? "")) && log.message.includes('"use no memo"')) return;
         handler(level, log);
       },
       output: { entryFileNames: "assets/app.js", chunkFileNames: "assets/[name].js", assetFileNames: "assets/[name][extname]" },
