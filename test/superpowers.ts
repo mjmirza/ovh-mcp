@@ -447,10 +447,10 @@ mockFetch([
 ]);
 const bk2 = json((await full.call("backups_overview", {})).text);
 assert("unreadable backup state is unknown, never unprotected", bk2.unprotected.length === 0 && bk2.unknown.includes("vps vps-a") && bk2.unknown.includes("volume production"));
-mockFetch([on("GET", "/vps", []), on("GET", "/cloud/project/p/instance", { status: 403, body: { message: "no" } }), on("GET", "/cloud/project/p/volume", [])]);
 mockFetch([on("GET", "/vps", ["fresh"]), on("GET", "/vps/fresh/automatedBackup", { state: "enabled" }), on("GET", "/vps/fresh/automatedBackup/restorePoints", []), on("GET", "/cloud/project", [])]);
 const fresh = json((await full.call("backups_overview", {})).text);
 assert("backups enabled but no restore point yet is not protection", fresh.unprotected.includes("vps fresh"));
+mockFetch([on("GET", "/vps", []), on("GET", "/cloud/project/p/instance", { status: 403, body: { message: "no" } }), on("GET", "/cloud/project/p/volume", [])]);
 const bk3 = json((await full.call("backups_overview", { project: "p" })).text);
 assert("an unreadable instance list makes the backup report partial, not empty and clean", bk3.partial === true && bk3.unreadable.includes("instances of p"));
 mockFetch([on("GET", "/vps", []), on("GET", /\/cloud\/project\/gone\//, { status: 404, body: { message: "not found" } })]);
