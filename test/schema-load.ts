@@ -10,7 +10,6 @@ export type Model = { properties?: Record<string, Prop>; enum?: string[] };
 type Section = { apis: Array<{ path: string; operations: Op[] }>; models?: Record<string, Model> };
 export type Route = { api: ApiName; section: string; method: string; template: string; re: RegExp; specificity: number; op: Op; models: Record<string, Model> };
 
-const ROOTS: Record<ApiName, string> = { v1: "https://eu.api.ovh.com/1.0", v2: "https://eu.api.ovh.com/v2" };
 
 async function getJson(url: string): Promise<unknown> {
   const r = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30000) });
@@ -18,7 +17,9 @@ async function getJson(url: string): Promise<unknown> {
   return r.json();
 }
 
-export async function loadSchemas(): Promise<{ ops: Route[]; sections: Set<string> }> {
+/** Schemas of one OVHcloud API, by its origin. The EU API is the default. */
+export async function loadSchemas(origin = "https://eu.api.ovh.com"): Promise<{ ops: Route[]; sections: Set<string> }> {
+  const ROOTS: Record<ApiName, string> = { v1: `${origin}/1.0`, v2: `${origin}/v2` };
   const ops: Route[] = [];
   const indexes = await Promise.all((["v1", "v2"] as const).map(async (api) => ({ api, idx: (await getJson(ROOTS[api] + "/")) as { apis: Array<{ path: string }> } })));
   const sections = await Promise.all(indexes.flatMap(({ api, idx }) => idx.apis.map(async (s) => ({ api, name: s.path, sec: (await getJson(`${ROOTS[api]}${s.path}.json`)) as Section }))));

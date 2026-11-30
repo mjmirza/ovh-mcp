@@ -45,7 +45,7 @@ export function mockFetch(routes: Route[], delayMs = 0): void {
     if (u.pathname === "/1.0/auth/time") return new Response(String(Math.floor(Date.now() / 1000) + 5), { status: 200 });
     sent.push(req);
     // Set by test/schema-conformance.ts to check every request a tool builds against the live schema.
-    if (process.env.OVH_MCP_SCHEMA_LOG) appendFileSync(process.env.OVH_MCP_SCHEMA_LOG, JSON.stringify({ method: req.method, api: u.pathname.startsWith("/v2") ? "v2" : "v1", path: req.path, query: [...u.searchParams.entries()], body: req.body }) + "\n");
+    if (process.env.OVH_MCP_SCHEMA_LOG) appendFileSync(process.env.OVH_MCP_SCHEMA_LOG, JSON.stringify({ host: u.origin, method: req.method, api: u.pathname.startsWith("/v2") ? "v2" : "v1", path: req.path, query: [...u.searchParams.entries()], body: req.body }) + "\n");
     inFlight++;
     peakInFlight = Math.max(peakInFlight, inFlight);
     try {

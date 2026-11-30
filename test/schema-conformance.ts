@@ -6,9 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkText, checkValue, loadSchemas, type ApiName, type Param, type Route } from "./schema-load.js";
 
-type Logged = { method: string; api: ApiName; path: string; query: Array<[string, string]>; body: string };
+type Logged = { host?: string; method: string; api: ApiName; path: string; query: Array<[string, string]>; body: string };
 
-const { ops, sections } = await loadSchemas();
 
 // test/http.ts tests the transport with made-up paths and query keys, so its requests are not tool requests.
 const NOT_TOOL_SUITES = new Set(["test/http.ts"]);
@@ -30,6 +29,12 @@ for (const suite of fixed ? [] : suites) {
 const records = (existsSync(log) ? readFileSync(log, "utf8") : "").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Logged);
 if (!fixed) rmSync(log, { force: true });
 
+// Each request is judged against the schema of the API it went to (EU, Canada or US).
+const EU = "https://eu.api.ovh.com";
+const hostOf = (r: Logged): string => r.host ?? EU;
+const schemaByHost = new Map(await Promise.all([...new Set([EU, ...records.map(hostOf)])].map(async (h) => [h, await loadSchemas(h)] as const)));
+const ops = schemaByHost.get(EU)!.ops;
+
 // OVHcloud routes a literal segment ahead of a {param} in the same position.
 function precedence(a: Route, b: Route): number {
   const sa = a.template.split("/"), sb = b.template.split("/");
@@ -42,7 +47,7 @@ function precedence(a: Route, b: Route): number {
 
 function verify(r: Logged): { line: string; pass: boolean; route?: string } {
   const path = r.path.replace(/\?.*$/, "");
-  const candidates = ops.filter((o) => o.api === r.api && o.re.test(path)).sort(precedence);
+  const candidates = schemaByHost.get(hostOf(r))!.ops.filter((o) => o.api === r.api && o.re.test(path)).sort(precedence);
   if (!candidates.length) return { pass: false, line: `NO ROUTE  ${r.api} ${r.method} ${path}` };
   const template = candidates[0].template;
   const match = candidates.find((o) => o.template === template && o.method === r.method);
@@ -96,13 +101,14 @@ function verify(r: Logged): { line: string; pass: boolean; route?: string } {
 
   const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body as object).join(",") : "";
   const q = r.query.map(([k]) => k).join(",");
-  const line = `${problems.length ? "FAIL" : "OK  "}  ${r.api} ${r.method} ${match.template} [${match.op.apiStatus?.value ?? "?"}]${q ? " query " + q : ""}${keys ? " body " + keys : ""}${problems.length ? "  -> " + problems.join("; ") : ""}`;
-  return { pass: problems.length === 0, line, route: `${r.api} ${r.method} ${match.template}` };
+  const where = hostOf(r) === EU ? "" : `${new URL(hostOf(r)).hostname} `;
+  const line = `${problems.length ? "FAIL" : "OK  "}  ${where}${r.api} ${r.method} ${match.template} [${match.op.apiStatus?.value ?? "?"}]${q ? " query " + q : ""}${keys ? " body " + keys : ""}${problems.length ? "  -> " + problems.join("; ") : ""}`;
+  return { pass: problems.length === 0, line, route: `${where}${r.api} ${r.method} ${match.template}` };
 }
 
 // The schema documents api_lookup reads: the index or a listed section, GET only, no query or body.
 const isSchemaDoc = (r: Logged): boolean =>
-  r.method === "GET" && r.query.length === 0 && !r.body && (r.path === "/" || (r.path.endsWith(".json") && sections.has(`${r.api} ${r.path.slice(0, -5)}`)));
+  r.method === "GET" && r.query.length === 0 && !r.body && (r.path === "/" || (r.path.endsWith(".json") && schemaByHost.get(hostOf(r))!.sections.has(`${r.api} ${r.path.slice(0, -5)}`)));
 let schemaDocs = 0;
 const results = new Map<string, boolean>();
 const routes = new Set<string>();

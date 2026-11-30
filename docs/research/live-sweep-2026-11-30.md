@@ -6,9 +6,15 @@ Every GET operation in OVHcloud's official v1 and v2 schema (eu.api.ovh.com) was
 
 Path ids come from the parent list call where the account has one. Otherwise the sweep sends a probe value of the parameter's declared type (`0` for a long, a zero UUID, an enum's first value), and required query parameters get a value of their type the same way. A 404 on such a probe shows the API received a well-formed request and looked the object up. It does not show the data shape, and it does not show what the key may do with a real object.
 
+## Tool bugs this found, fixed in 0.2.1
+
+- `vps_price_compare` asked the EU API for every subsidiary, so its default CA and US rows always came back unavailable. Each subsidiary now goes to the API that serves it. Checked live: before, `unavailable: ["CA","US"]`; after, `CA=10.25 CAD` and `US=7.6 USD` for `vps-2025-model1`.
+- `ip_list` passed any `type` filter through, and OVHcloud rejects anything outside its 16 IP types with a 400. It now refuses such a value before sending.
+- `vps_quote` built `/order/cart/undefined/...` and `/item/NaN/...` paths when OVHcloud answered without a cart or item id. It now stops with an error instead.
+
 ## Writes, checked without sending anything
 
-`npm run validate:schema` checks, one by one, every request the tool suites build against the live schema. It covers the route and method (a literal path segment wins over a `{param}`, as OVHcloud routes it), path parameter types, declared and required query parameters with their values, and every body field down to nested models, enums, null rules, formats, number ranges and required flags. Each route is checked against the models of its own schema section, since the same model name can differ between sections. Result: all 513 requests, 88 distinct shapes, conform, over 83 official routes, 19 of them writes.
+`npm run validate:schema` checks, one by one, every request the tool suites build against the live schema. It covers the route and method (a literal path segment wins over a `{param}`, as OVHcloud routes it), path parameter types, declared and required query parameters with their values, and every body field down to nested models, enums, null rules, formats, number ranges and required flags. Each route is checked against the models of its own schema section, since the same model name can differ between sections. The requests come from the existing suites plus `test/every-tool.ts`, which calls all 57 tools with every value of each enum argument and with only their required arguments, billed writes allowed and confirmed against a mock. Each request is judged against the schema of the API it went to: EU, Canada or US. Result: all 736 requests, 122 distinct shapes, conform, over 106 official routes, 26 of them writes.
 
 The check is proven able to fail. `npm run validate:schema-proof` feeds it 23 known-bad requests, each rejected, and 3 good ones, each passed. The bad ones are the counterexamples found in three rounds of attacking the check.
 
@@ -32,9 +38,9 @@ One deliberate leniency. Where the schema says `datetime`, a bare date such as `
 | OTHER_405 | 1 | Schema lists GET, the API accepts only POST. |
 | OTHER_461 | 1 | Order already paid. |
 
-## The 64 GET routes ovh-mcp uses
+## The GET routes ovh-mcp uses
 
-All 64 answered. 21 returned data and 41 returned the API's own 404 for a typed probe. The other 2 answered 404 because the probe plan code `ovhmcp-probe` is not a plan: `/order/cart/{cartId}/vps/options` and `/vps/order/rule/datacenter`. The second returned 200 when called again with a real plan code (`vps-2025-model1`). The first needs a real cart with a VPS item, which the sweep does not create.
+The tools use 78 GET routes on the EU API, plus the public VPS catalog on the Canada and US APIs. All 78 answered in the sweep. 24 returned data and 52 returned the API's own 404 for a typed probe. The other 2 answered 404 because the probe plan code `ovhmcp-probe` is not a plan: `/order/cart/{cartId}/vps/options` and `/vps/order/rule/datacenter`. The second returned 200 when called again with a real plan code (`vps-2025-model1`). The first needs a real cart with a VPS item, which the sweep does not create.
 
 None of the 232 answers listed below is on a route ovh-mcp uses, apart from those two.
 
