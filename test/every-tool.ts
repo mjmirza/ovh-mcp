@@ -50,7 +50,23 @@ function valueFor(name: string, s: Schema = {}): unknown {
   return "x";
 }
 
-/** All arguments, only the required ones, and one call per extra value of each enum argument. */
+/** Paths to every enum in an argument schema, through object properties and array items. */
+function enumPaths(s: Schema, at: Array<string | number>): Array<[Array<string | number>, unknown[]]> {
+  if (s.enum?.length) return [[at, s.enum]];
+  if (s.type === "array" && s.items) return enumPaths(s.items, [...at, 0]);
+  return Object.entries(s.properties ?? {}).flatMap(([k, v]) => enumPaths(v, [...at, k]));
+}
+
+/** A deep copy of args with one value replaced at path. */
+function setAt(args: Record<string, unknown>, path: Array<string | number>, value: unknown): Record<string, unknown> {
+  const copy = structuredClone(args);
+  let node: Record<string | number, unknown> = copy;
+  for (const key of path.slice(0, -1)) node = node[key] as Record<string | number, unknown>;
+  node[path[path.length - 1]] = value;
+  return copy;
+}
+
+/** All arguments, only the required ones, and one call per extra value of every enum, nested ones included. */
 function argSets(tool: string, schema: Schema): Array<Record<string, unknown>> {
   const props = schema.properties ?? {};
   const over = PER_TOOL[tool] ?? {};
@@ -58,7 +74,8 @@ function argSets(tool: string, schema: Schema): Array<Record<string, unknown>> {
   const base = pick(Object.keys(props));
   const required = pick(Object.keys(props).filter((k) => (schema.required ?? []).includes(k) || k === "confirm" || (Object.hasOwn(over, k) && over[k] !== undefined)));
   const sets = [base, required];
-  for (const [k, v] of Object.entries(props)) for (const e of (v.enum ?? []).slice(1)) sets.push({ ...base, [k]: e });
+  // Every extra enum value at any depth, for example records[].fieldType, gets its own call.
+  for (const [path, values] of enumPaths({ type: "object", properties: props }, [])) for (const e of values.slice(1)) sets.push(setAt(base, path, e));
   // ovh_request passes method and path through as given, so each method gets a route that takes it.
   const raw = (s: Record<string, unknown>) => (tool === "ovh_request" ? { ...s, ...RAW_ROUTE[`${s.api ?? "v1"} ${s.method ?? "GET"}`] } : s);
   // The local map server is not an OVHcloud request and would keep this process alive.
@@ -87,6 +104,8 @@ mockFetch(routes);
 
 // A fresh home, so no saved account or workspace on this machine changes what the tools do.
 const env = { OVH_MCP_ALLOW_BILLED: "1", OVH_MCP_HOME: mkdtempSync(join(tmpdir(), "ovh-every-")) };
+// The map, audit and spend tools read the process environment, so the fresh home is set there too.
+process.env.OVH_MCP_HOME = env.OVH_MCP_HOME;
 const c = await client(cfgWith(env), env);
 const tools = (await c.tools()) as unknown as ToolInfo[];
 let calls = 0;
@@ -113,6 +132,8 @@ const methodsOn = (re: RegExp) => new Set(sent.filter((r) => re.test(r.path)).ma
 assert("ip_reverse reached GET, POST and DELETE", ["GET", "POST", "DELETE"].every((m) => methodsOn(/^\/ip\/[^/]+\/reverse/).has(m)));
 assert("vps_quote built the whole cart, and vps_order reached checkout", methodsOn(/\/item\/7\/configuration$/).has("POST") && methodsOn(/\/checkout$/).has("POST"));
 assert("cloud_delete_instance sent its DELETE", methodsOn(/\/instance\/[^/]+$/).has("DELETE"));
+const dnsTypes = new Set(sent.filter((r) => r.method === "POST" && /\/domain\/zone\/[^/]+\/record$/.test(r.path)).map((r) => JSON.parse(r.body).fieldType));
+assert(`dns_apply created records of every field type (${dnsTypes.size})`, dnsTypes.size >= 20);
 
 const before = sent.length;
 const badType = await c.call("ip_list", { type: "x" });
