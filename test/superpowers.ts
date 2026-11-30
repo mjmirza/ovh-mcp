@@ -77,8 +77,8 @@ mockFetch([
   on("GET", "/cloud/project/p/kube", ["k1"]),
   on("GET", "/cloud/project/p/kube/k1", { id: "k1", name: "prod", region: "GRA11", version: "1.31", status: "READY", isUpToDate: false, nextUpgradeVersions: ["1.32"], nodesUrl: "x", customization: { big: 1 } }),
   on("GET", "/cloud/project/p/kube/k1/nodepool", [{ id: "n1", name: "pool", flavor: "b3-8", status: "READY", currentNodes: 3, desiredNodes: 3, template: { huge: 1 } }]),
-  on("GET", "/cloud/project/p/database/service", (r) => (r.url.includes("engine=postgresql") ? ["d1"] : ["d1", "d2"])),
-  on("GET", /\/database\/service\/d\d$/, (r) => ({ id: r.path.split("/").pop(), engine: "postgresql", version: "16", plan: "business", nodeNumber: 2, status: "READY", disk: { size: 80 }, nodes: [{ region: "GRA" }], endpoints: [{ secret: 1 }] })),
+  on("GET", "/cloud/project/p/database/service", (r) => (r.url.includes("engine=postgresql") ? ["00000001-0000-4000-8000-000000000000"] : ["00000001-0000-4000-8000-000000000000", "00000002-0000-4000-8000-000000000000"])),
+  on("GET", /\/database\/service\/[0-9a-f-]{36}$/, (r) => ({ id: r.path.split("/").pop(), engine: "postgresql", version: "16", plan: "business", nodeNumber: 2, status: "READY", disk: { size: 80 }, nodes: [{ region: "GRA" }], endpoints: [{ secret: 1 }] })),
   on("GET", "/cloud/project/p/volume", [{ id: "v1", name: "data", size: 100, attachedTo: ["i1"] }, { id: "v2", name: "orphan", size: 50, attachedTo: [] }]),
   on("GET", "/cloud/project/p/volume/snapshot", [{ id: "s1", volumeId: "v1", size: 100, name: "nightly" }]),
   on("GET", "/cloud/project/p/region", ["GRA11", "DE1"]),
@@ -426,8 +426,8 @@ mockFetch([
   on("GET", "/vps/vps-a/automatedBackup", { state: "enabled" }),
   on("GET", "/vps/vps-a/automatedBackup/restorePoints", ["2026-11-28T03:00:00Z"]),
   on("GET", "/cloud/project", ["p"]),
-  on("GET", "/cloud/project/p/instance", [{ id: "i1", name: "web" }, { id: "i2", name: "web2" }, { id: "i3", name: "db" }]),
-  on("GET", "/cloud/project/p/snapshot", (r) => { const id = new URL(r.url).searchParams.get("instanceId"); return id === "i2" ? [{ name: "web2-nightly", status: "active" }] : id === "i3" ? { status: 403, body: { message: "no" } } : id === "i1" ? [{ name: "web-broken", status: "killed" }] : []; }),
+  on("GET", "/cloud/project/p/instance", [{ id: "00000001-0000-4000-8000-000000000000", name: "web" }, { id: "00000002-0000-4000-8000-000000000000", name: "web2" }, { id: "00000003-0000-4000-8000-000000000000", name: "db" }]),
+  on("GET", "/cloud/project/p/snapshot", (r) => { const id = new URL(r.url).searchParams.get("instanceId"); return id === "00000002-0000-4000-8000-000000000000" ? [{ name: "web2-nightly", status: "active" }] : id === "00000003-0000-4000-8000-000000000000" ? { status: 403, body: { message: "no" } } : id === "00000001-0000-4000-8000-000000000000" ? [{ name: "web-broken", status: "killed" }] : []; }),
   on("GET", "/cloud/project/p/volume", [{ id: "v1", name: "data" }, { id: "v2", name: "logs" }]),
   on("GET", "/cloud/project/p/volume/snapshot", [{ volumeId: "v1", status: "error" }, { volumeId: "v2", status: "available" }]),
 ]);
@@ -457,7 +457,7 @@ mockFetch([on("GET", "/vps", []), on("GET", /\/cloud\/project\/gone\//, { status
 assert("a project that cannot be found is partial, never a clean empty report", json((await full.call("backups_overview", { project: "gone" })).text).partial === true);
 mockFetch([on("GET", "/vps", []), on("GET", "/cloud/project", Array.from({ length: 11 }, (_, i) => `q${i}`)), on("GET", /\/instance$|\/volume$|\/volume\/snapshot$/, [])]);
 assert("backups_overview says when it skipped projects past the tenth", json((await full.call("backups_overview", { limit: 500 })).text).truncated.includes("projects 10 of 11"));
-mockFetch([on("GET", "/vps", []), on("GET", "/cloud/project/p/instance", Array.from({ length: 3 }, (_, i) => ({ id: `i${i}`, name: `n${i}` }))), on("GET", "/cloud/project/p/snapshot", []), on("GET", "/cloud/project/p/volume", []), on("GET", "/cloud/project/p/volume/snapshot", [])]);
+mockFetch([on("GET", "/vps", []), on("GET", "/cloud/project/p/instance", Array.from({ length: 3 }, (_, i) => ({ id: `0000000${i}-0000-4000-8000-000000000000`, name: `n${i}` }))), on("GET", "/cloud/project/p/snapshot", []), on("GET", "/cloud/project/p/volume", []), on("GET", "/cloud/project/p/volume/snapshot", [])]);
 const bk4 = json((await full.call("backups_overview", { project: "p", limit: 2 })).text);
 assert("backups_overview says when it checked only part of the instances", bk4.checked === 2 && bk4.truncated.includes("2 of 3"));
 mockFetch([

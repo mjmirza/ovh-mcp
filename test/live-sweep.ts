@@ -1,24 +1,23 @@
 // Calls EVERY GET in OVHcloud's official v1 and v2 schema with the key in ~/.ovh.conf. GET only.
-// Path ids come from the parent list call; with nothing to list, a probe value checks the route.
+// Path ids come from the parent list; otherwise a probe of the declared type checks the route.
 import { appendFileSync, writeFileSync } from "node:fs";
 import { loadConfig } from "../src/config.js";
 import { ovhRequestFull } from "../src/http.js";
 import { OvhApiError } from "../src/errors.js";
-import { loadSchemas, type Route } from "./schema-load.js";
+import { loadSchemas, probeFor, type Route } from "./schema-load.js";
 
-const PROBE = "ovhmcp-probe";
 const cfg = loadConfig();
 if (!cfg.appKey) throw new Error(cfg.credentialError ?? "No OVHcloud credentials in ~/.ovh.conf.");
 const out = process.env.SWEEP_OUT ?? "live-sweep.jsonl";
 writeFileSync(out, "");
 
-const { ops } = await loadSchemas();
+const { ops, models } = await loadSchemas();
 const gets = ops.filter((o) => o.method === "GET");
 const getTemplates = new Set(gets.map((o) => `${o.api} ${o.template}`));
 
-async function get(api: Route["api"], path: string) {
+async function get(api: Route["api"], path: string, query?: Record<string, string>) {
   // The one call site, GET only: the sweep cannot send a write.
-  return ovhRequestFull(cfg, { method: "GET", api, path, auth: true });
+  return ovhRequestFull(cfg, { method: "GET", api, path, query, auth: true });
 }
 
 // First listed id for a concrete list path, cached. Null when the list is empty or unreadable.
@@ -54,7 +53,8 @@ async function resolve(r: Route): Promise<{ path: string; probed: boolean }> {
       const canList = getTemplates.has(`${r.api} ${listTemplate}`) && !probed;
       const id = canList ? await firstId(r.api, listPath) : null; // BESTPRACTICE_OK: each id needs the previous segment's value
       if (id === null) probed = true;
-      built.push(encodeURIComponent(id ?? PROBE));
+      const param = (r.op.parameters ?? []).find((p) => p.paramType === "path" && `{${p.name}}` === seg);
+      built.push(encodeURIComponent(id ?? probeFor(param?.fullType ?? param?.dataType ?? "string", models)));
     } else built.push(seg);
     tmpl.push(seg);
   }
@@ -76,10 +76,12 @@ function classify(code: number, cls: string, msg: string, probed: boolean): stri
 
 async function sweepOne(r: Route): Promise<Row> {
   const { path, probed } = await resolve(r);
+  // Required query parameters get a value of their declared type, so the route is judged, not the omission.
+  const query = Object.fromEntries((r.op.parameters ?? []).filter((p) => p.paramType === "query" && p.required).map((p) => [p.name as string, probeFor(p.fullType ?? p.dataType ?? "string", models)]));
   let code = 0, cls = "", msg = "";
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const res = await get(r.api, path); // BESTPRACTICE_OK: retry loop, each try depends on the last
+      const res = await get(r.api, path, query); // BESTPRACTICE_OK: retry loop, each try depends on the last
       code = res.status; cls = ""; msg = "";
       break;
     } catch (e) {
