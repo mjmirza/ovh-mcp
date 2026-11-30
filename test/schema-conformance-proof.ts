@@ -1,5 +1,5 @@
 // Proves the schema check can fail: each known-bad request must be rejected, each good one passed.
-// The bad cases are the counterexamples found in two rounds of attacking the check.
+// The bad cases are the counterexamples found in three rounds of attacking the check.
 import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +27,12 @@ const cases: Array<{ name: string; expect: "fail" | "pass"; recs: Rec[] }> = [
   { name: "malformed datetime", expect: "fail", recs: [{ method: "POST", api: "v1", path: "/order/cart", body: { ovhSubsidiary: "DE", expire: "not-a-date" } }] },
   { name: "unlisted .json path is not a schema document", expect: "fail", recs: [{ method: "GET", api: "v1", path: "/bogus.json" }] },
   { name: "nothing captured is not a pass", expect: "fail", recs: [] },
+  { name: "an enum checked against the route's own section", expect: "fail", recs: [{ method: "PUT", api: "v1", path: "/freefax/0033123456789/voicemail", body: { redirectionEmails: [{ type: "transcript" }] } }] },
+  { name: "impossible calendar date", expect: "fail", recs: [{ method: "POST", api: "v1", path: "/order/cart", body: { ovhSubsidiary: "DE", expire: "2026-02-30T00:00:00Z" } }] },
+  { name: "impossible date in a query", expect: "fail", recs: [{ method: "GET", api: "v1", path: "/me/carbonCalculator/hasInvoice", query: [["date", "2026-99-99"]] }] },
+  { name: "IPv4 block with an IPv6 prefix length", expect: "fail", recs: [{ method: "DELETE", api: "v1", path: "/vps/x/backupftp/access/192.0.2.1%2F128" }] },
+  { name: "long outside the 64-bit range", expect: "fail", recs: [{ method: "DELETE", api: "v1", path: "/domain/zone/example.com/record/10000000000000000000000000000000000000000" }] },
+  { name: "a v1 section name is not a v2 schema document", expect: "fail", recs: [{ method: "GET", api: "v1", path: "/vps" }, { method: "GET", api: "v2", path: "/vps.json" }] },
   { name: "bare date where the schema says datetime passes, as OVHcloud accepts it", expect: "pass", recs: [{ method: "POST", api: "v1", path: "/order/cart", body: { ovhSubsidiary: "DE", expire: "2026-12-31" } }] },
   { name: "valid cart creation passes", expect: "pass", recs: [{ method: "POST", api: "v1", path: "/order/cart", body: { description: "x", ovhSubsidiary: "DE" } }] },
   { name: "valid catalog read passes", expect: "pass", recs: [{ method: "GET", api: "v1", path: "/order/catalog/public/vps", query: [["ovhSubsidiary", "DE"]] }] },

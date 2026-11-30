@@ -8,7 +8,7 @@ import { checkText, checkValue, loadSchemas, type ApiName, type Param, type Rout
 
 type Logged = { method: string; api: ApiName; path: string; query: Array<[string, string]>; body: string };
 
-const { ops, models, sections } = await loadSchemas();
+const { ops, sections } = await loadSchemas();
 
 // test/http.ts tests the transport with made-up paths and query keys, so its requests are not tool requests.
 const NOT_TOOL_SUITES = new Set(["test/http.ts"]);
@@ -48,6 +48,7 @@ function verify(r: Logged): { line: string; pass: boolean; route?: string } {
   const match = candidates.find((o) => o.template === template && o.method === r.method);
   if (!match) return { pass: false, line: `FAIL  ${r.api} ${r.method} ${template}  -> route takes ${candidates.filter((o) => o.template === template).map((o) => o.method).join(",")}, not ${r.method}` };
   const params: Param[] = match.op.parameters ?? [];
+  const models = match.models;
   const problems: string[] = [];
 
   const tSegs = template.split("/"), pSegs = path.split("/");
@@ -101,7 +102,7 @@ function verify(r: Logged): { line: string; pass: boolean; route?: string } {
 
 // The schema documents api_lookup reads: the index or a listed section, GET only, no query or body.
 const isSchemaDoc = (r: Logged): boolean =>
-  r.method === "GET" && r.query.length === 0 && !r.body && (r.path === "/" || (r.path.endsWith(".json") && sections.has(r.path.slice(0, -5))));
+  r.method === "GET" && r.query.length === 0 && !r.body && (r.path === "/" || (r.path.endsWith(".json") && sections.has(`${r.api} ${r.path.slice(0, -5)}`)));
 let schemaDocs = 0;
 const results = new Map<string, boolean>();
 const routes = new Set<string>();

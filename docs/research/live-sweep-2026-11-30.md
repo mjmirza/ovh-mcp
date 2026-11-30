@@ -8,9 +8,9 @@ Path ids come from the parent list call where the account has one. Otherwise the
 
 ## Writes, checked without sending anything
 
-`npm run validate:schema` checks, one by one, every request the tool suites build against the live schema. It covers the route and method (a literal path segment wins over a `{param}`, as OVHcloud routes it), path parameter types, declared and required query parameters with their values, and every body field down to nested models, enums, null rules, formats and required flags. Result: all 513 requests, 88 distinct shapes, conform, over 83 official routes, 19 of them writes.
+`npm run validate:schema` checks, one by one, every request the tool suites build against the live schema. It covers the route and method (a literal path segment wins over a `{param}`, as OVHcloud routes it), path parameter types, declared and required query parameters with their values, and every body field down to nested models, enums, null rules, formats, number ranges and required flags. Each route is checked against the models of its own schema section, since the same model name can differ between sections. Result: all 513 requests, 88 distinct shapes, conform, over 83 official routes, 19 of them writes.
 
-The check is proven able to fail. `npm run validate:schema-proof` feeds it 17 known-bad requests, each rejected, and 3 good ones, each passed. The bad ones are the counterexamples found in two rounds of attacking the check.
+The check is proven able to fail. `npm run validate:schema-proof` feeds it 23 known-bad requests, each rejected, and 3 good ones, each passed. The bad ones are the counterexamples found in three rounds of attacking the check.
 
 One deliberate leniency. Where the schema says `datetime`, a bare date such as `2026-10-01` passes, because OVHcloud accepts it. `/me/bill` and `/me/order` returned the same results for `2026-10-01` and `2026-10-01T00:00:00Z`, and rejected `not-a-date` with 400.
 
@@ -40,7 +40,7 @@ None of the 232 answers listed below is on a route ovh-mcp uses, apart from thos
 
 ## Routes the schema lists that answered as an invalid URL
 
-14 of these were called with no probe at all: either they take no id, or the id came from the account's own cart list. The 15th, `/dedicated/server/virtualNetworkInterface/{uuid}`, got a well-formed zero UUID. All 15 answered `Got an invalid (or empty) URL` for this account. Most are reseller order paths, which may be served only to reseller accounts.
+14 of these had no synthetic path id: either they take no id, or the id came from the account's own cart list. 7 of those 14 have a required query parameter, which got a value of its declared type (`quantity=0`, the enum's first `ovhSubsidiary`, or `planCode=ovhmcp-probe`). The 15th, `/dedicated/server/virtualNetworkInterface/{uuid}`, got a well-formed zero UUID. All 15 answered `Got an invalid (or empty) URL` for this account. Most are reseller order paths, which may be served only to reseller accounts. This shows how OVHcloud answered this account, not that the routes do not exist for anyone.
 
 | API | Route | Status | Code | Answer |
 |---|---|---|---|---|

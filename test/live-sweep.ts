@@ -11,7 +11,7 @@ if (!cfg.appKey) throw new Error(cfg.credentialError ?? "No OVHcloud credentials
 const out = process.env.SWEEP_OUT ?? "live-sweep.jsonl";
 writeFileSync(out, "");
 
-const { ops, models } = await loadSchemas();
+const { ops } = await loadSchemas();
 const gets = ops.filter((o) => o.method === "GET");
 const getTemplates = new Set(gets.map((o) => `${o.api} ${o.template}`));
 
@@ -54,14 +54,14 @@ async function resolve(r: Route): Promise<{ path: string; probed: boolean }> {
       const id = canList ? await firstId(r.api, listPath) : null; // BESTPRACTICE_OK: each id needs the previous segment's value
       if (id === null) probed = true;
       const param = (r.op.parameters ?? []).find((p) => p.paramType === "path" && `{${p.name}}` === seg);
-      built.push(encodeURIComponent(id ?? probeFor(param?.fullType ?? param?.dataType ?? "string", models)));
+      built.push(encodeURIComponent(id ?? probeFor(param?.fullType ?? param?.dataType ?? "string", r.models)));
     } else built.push(seg);
     tmpl.push(seg);
   }
   return { path: built.join("/"), probed };
 }
 
-type Row = { api: string; section: string; template: string; status: string; probed: boolean; code: number; cls: string; msg: string };
+type Row = { api: string; section: string; template: string; status: string; probed: boolean; queryProbed: boolean; code: number; cls: string; msg: string };
 function classify(code: number, cls: string, msg: string, probed: boolean): string {
   if (code >= 200 && code < 300) return "OK";
   if (code === 403) return "FORBIDDEN";
@@ -77,7 +77,7 @@ function classify(code: number, cls: string, msg: string, probed: boolean): stri
 async function sweepOne(r: Route): Promise<Row> {
   const { path, probed } = await resolve(r);
   // Required query parameters get a value of their declared type, so the route is judged, not the omission.
-  const query = Object.fromEntries((r.op.parameters ?? []).filter((p) => p.paramType === "query" && p.required).map((p) => [p.name as string, probeFor(p.fullType ?? p.dataType ?? "string", models)]));
+  const query = Object.fromEntries((r.op.parameters ?? []).filter((p) => p.paramType === "query" && p.required).map((p) => [p.name as string, probeFor(p.fullType ?? p.dataType ?? "string", r.models)]));
   let code = 0, cls = "", msg = "";
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -91,7 +91,7 @@ async function sweepOne(r: Route): Promise<Row> {
       await new Promise((ok) => setTimeout(ok, 5000 * (attempt + 1))); // BESTPRACTICE_OK: backoff between retries
     }
   }
-  const row: Row = { api: r.api, section: r.section, template: r.template, status: r.op.apiStatus?.value ?? "?", probed, code, cls, msg };
+  const row: Row = { api: r.api, section: r.section, template: r.template, status: r.op.apiStatus?.value ?? "?", probed, queryProbed: Object.keys(query).length > 0, code, cls, msg };
   appendFileSync(out, JSON.stringify({ ...row, verdict: classify(code, cls, msg, probed) }) + "\n");
   return row;
 }

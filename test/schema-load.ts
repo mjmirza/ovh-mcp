@@ -8,7 +8,7 @@ export type Op = { httpMethod: string; parameters?: Param[]; apiStatus?: { value
 type Prop = { type: string; fullType?: string; required?: boolean; readOnly?: boolean; canBeNull?: boolean };
 export type Model = { properties?: Record<string, Prop>; enum?: string[] };
 type Section = { apis: Array<{ path: string; operations: Op[] }>; models?: Record<string, Model> };
-export type Route = { api: ApiName; section: string; method: string; template: string; re: RegExp; specificity: number; op: Op };
+export type Route = { api: ApiName; section: string; method: string; template: string; re: RegExp; specificity: number; op: Op; models: Record<string, Model> };
 
 const ROOTS: Record<ApiName, string> = { v1: "https://eu.api.ovh.com/1.0", v2: "https://eu.api.ovh.com/v2" };
 
@@ -18,23 +18,37 @@ async function getJson(url: string): Promise<unknown> {
   return r.json();
 }
 
-export async function loadSchemas(): Promise<{ ops: Route[]; models: Record<string, Model>; sections: Set<string> }> {
+export async function loadSchemas(): Promise<{ ops: Route[]; sections: Set<string> }> {
   const ops: Route[] = [];
-  const models: Record<string, Model> = {};
   const indexes = await Promise.all((["v1", "v2"] as const).map(async (api) => ({ api, idx: (await getJson(ROOTS[api] + "/")) as { apis: Array<{ path: string }> } })));
   const sections = await Promise.all(indexes.flatMap(({ api, idx }) => idx.apis.map(async (s) => ({ api, name: s.path, sec: (await getJson(`${ROOTS[api]}${s.path}.json`)) as Section }))));
   for (const { api, name, sec } of sections) {
-    Object.assign(models, sec.models ?? {});
+    // Each section ships its own models, and the same name can differ between sections.
+    const models = sec.models ?? {};
     for (const a of sec.apis) {
       const re = new RegExp("^" + a.path.replace(/[.+?^$()[\]\\|]/g, "\\$&").replace(/\{[^}]+\}/g, "[^/]+") + "$");
       const specificity = (a.path.match(/\{/g) ?? []).length;
-      for (const op of a.operations) ops.push({ api, section: name, method: op.httpMethod, template: a.path, re, specificity, op });
+      for (const op of a.operations) ops.push({ api, section: name, method: op.httpMethod, template: a.path, re, specificity, op, models });
     }
   }
-  return { ops, models, sections: new Set(sections.map((s) => s.name)) };
+  return { ops, sections: new Set(sections.map((s) => `${s.api} ${s.name}`)) };
 }
 
-const DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
+const DATETIME = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?$/;
+const realDate = (s: string): boolean => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+};
+const realTime = (s: string): boolean => {
+  const m = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(s);
+  return !!m && +m[1] < 24 && +m[2] < 60 && (m[3] === undefined || +m[3] < 60);
+};
+const realDatetime = (s: string): boolean => {
+  const m = DATETIME.exec(s);
+  return !!m && realDate(m[1]) && realTime(m[2]);
+};
 const DURATION = /^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const block = (ok: (a: string) => boolean, max: number) => (s: string): boolean => {
@@ -45,12 +59,14 @@ const block = (ok: (a: string) => boolean, max: number) => (s: string): boolean 
 const FORMAT: Record<string, (s: string) => boolean> = {
   string: () => true, password: () => true, text: () => true, phoneNumber: () => true, internationalPhoneNumber: () => true,
   // OVHcloud also accepts a bare date where the schema says datetime (checked live on /me/bill, 30 Nov 2026).
-  datetime: (s) => (DATETIME.test(s) || /^\d{4}-\d{2}-\d{2}$/.test(s)) && !Number.isNaN(Date.parse(s)), date: (s) => /^\d{4}-\d{2}-\d{2}$/.test(s), time: (s) => /^\d{2}:\d{2}(:\d{2})?$/.test(s),
+  datetime: (s) => realDatetime(s) || realDate(s), date: realDate, time: realTime,
   duration: (s) => DURATION.test(s), uuid: (s) => UUID.test(s), macAddress: (s) => /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(s),
   ip: (s) => isIP(s) !== 0, ipv4: isIPv4, ipv6: isIPv6,
-  ipBlock: block((a) => isIP(a) !== 0, 128), ipv4Block: block(isIPv4, 32), ipv6Block: block(isIPv6, 128),
+  ipBlock: (s) => block(isIPv4, 32)(s) || block(isIPv6, 128)(s), ipv4Block: block(isIPv4, 32), ipv6Block: block(isIPv6, 128),
 };
-const NUMERIC: Record<string, (v: number) => boolean> = { long: Number.isInteger, int: Number.isInteger, double: Number.isFinite };
+const NUMERIC: Record<string, (v: number) => boolean> = { long: Number.isSafeInteger, int: (v) => Number.isInteger(v) && v >= -(2 ** 31) && v < 2 ** 31, double: Number.isFinite };
+// Integer strings are range-checked exactly, without going through a float.
+const INT_RANGE: Record<string, [bigint, bigint]> = { long: [-(2n ** 63n), 2n ** 63n - 1n], int: [-(2n ** 31n), 2n ** 31n - 1n] };
 
 const baseOf = (type: string): string => (type.includes(":") ? (type.split(":").pop() as string) : type);
 
@@ -92,6 +108,11 @@ export function checkValue(value: unknown, type: string, where: string, out: str
 export function checkText(text: string, type: string, where: string, out: string[], models: Record<string, Model>): void {
   const base = baseOf(type.replace(/\[\]$/, ""));
   if (base === "boolean") { if (text !== "true" && text !== "false") out.push(`${where}=${text} must be true or false`); return; }
+  if (INT_RANGE[base]) {
+    const [lo, hi] = INT_RANGE[base];
+    if (!/^-?\d+$/.test(text) || BigInt(text) < lo || BigInt(text) > hi) out.push(`${where}=${text} must be ${base}`);
+    return;
+  }
   if (NUMERIC[base]) { if (!/^-?\d+(\.\d+)?$/.test(text) || !NUMERIC[base](Number(text))) out.push(`${where}=${text} must be ${base}`); return; }
   if (FORMAT[base]) { if (!FORMAT[base](text)) out.push(`${where}=${text} is not a valid ${base}`); return; }
   const model = models[base];
