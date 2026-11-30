@@ -4,7 +4,7 @@
 
 Every GET operation in OVHcloud's official v1 and v2 schema (eu.api.ovh.com) was called once with a real key on the ovh-eu endpoint. Only GET was sent, so nothing was ordered, changed or deleted. Rerun with `npm run validate:sweep`.
 
-The write side was checked without sending anything: `npm run validate:schema` compares every request ovh-mcp's tools build in the offline suite against the live schema. Result: 355 of 355 distinct requests conform, over 84 official routes, 19 of them writes.
+The write side was checked without sending anything: `npm run validate:schema` checks, one by one, every request the tool suites build against the live schema. That covers the route and method (a literal path segment wins over a `{param}`, as OVHcloud routes it), declared and required query parameters, and every body field down to nested models, enums and required flags. Result: all 513 requests, 88 distinct shapes, conform, over 83 official routes, 19 of them writes. `test/schema-conformance-proof.ts` shows the check can fail: 10 known-bad requests are each rejected and 2 good ones pass.
 
 ## Totals
 
@@ -26,9 +26,9 @@ The write side was checked without sending anything: `npm run validate:schema` c
 
 The account holds no running services, so most routes that need an id were reached with a probe value. A clean 404 or 400 from the API proves the route exists, is signed correctly and is authorised, without proving its data shape.
 
-## The 65 GET routes ovh-mcp uses
+## The 64 GET routes ovh-mcp uses
 
-All 65 answered. 20 returned data, 39 returned the API's own 404 for a probe id, and 6 rejected the sweep's missing query parameters. Those six were then called with their real parameters, and the three that need no live resource returned 200 (`/order/catalog/public/vps`, `/order/catalog/public/cloud`, `/vps/order/rule/datacenter`). The other three need a real database, service or cart id.
+All 64 answered. 19 returned data, 39 returned the API's own 404 for a probe id, and 6 rejected the sweep's missing query parameters. Those six were then called with their real parameters, and the three that need no live resource returned 200 (`/order/catalog/public/vps`, `/order/catalog/public/cloud`, `/vps/order/rule/datacenter`). The other three need a real database, service or cart id.
 
 None of the 60 non-routine answers below is on a route ovh-mcp uses.
 

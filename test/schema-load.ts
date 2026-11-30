@@ -2,7 +2,8 @@
 export type ApiName = "v1" | "v2";
 export type Param = { name?: string; paramType: string; required?: boolean; fullType?: string; dataType?: string };
 export type Op = { httpMethod: string; parameters?: Param[]; apiStatus?: { value?: string }; noAuthentication?: boolean };
-type Section = { apis: Array<{ path: string; operations: Op[] }>; models?: Record<string, { properties?: Record<string, unknown> }> };
+export type Model = { properties?: Record<string, { type: string; fullType?: string; required?: boolean; readOnly?: boolean }>; enum?: string[] };
+type Section = { apis: Array<{ path: string; operations: Op[] }>; models?: Record<string, Model> };
 export type Route = { api: ApiName; section: string; method: string; template: string; re: RegExp; specificity: number; op: Op };
 
 const ROOTS: Record<ApiName, string> = { v1: "https://eu.api.ovh.com/1.0", v2: "https://eu.api.ovh.com/v2" };
@@ -13,9 +14,9 @@ async function getJson(url: string): Promise<unknown> {
   return r.json();
 }
 
-export async function loadSchemas(): Promise<{ ops: Route[]; models: Record<string, { properties?: Record<string, unknown> }> }> {
+export async function loadSchemas(): Promise<{ ops: Route[]; models: Record<string, Model> }> {
   const ops: Route[] = [];
-  const models: Record<string, { properties?: Record<string, unknown> }> = {};
+  const models: Record<string, Model> = {};
   const indexes = await Promise.all((["v1", "v2"] as const).map(async (api) => ({ api, idx: (await getJson(ROOTS[api] + "/")) as { apis: Array<{ path: string }> } })));
   const sections = await Promise.all(indexes.flatMap(({ api, idx }) => idx.apis.map(async (s) => ({ api, name: s.path, sec: (await getJson(`${ROOTS[api]}${s.path}.json`)) as Section }))));
   for (const { api, name, sec } of sections) {

@@ -50,6 +50,7 @@
     "test:safety": "tsx test/safety-guards.ts",
     "validate:live": "npm run build && tsx test/live-validate.ts",
     "validate:schema": "tsx test/schema-conformance.ts",
+    "validate:schema-proof": "tsx test/schema-conformance-proof.ts",
     "validate:sweep": "tsx test/live-sweep.ts",
     "hygiene": "fallow dead-code",
     "prepublishOnly": "npm run build && npm run test:offline",
