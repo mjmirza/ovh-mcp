@@ -10,7 +10,7 @@ All notable changes to ovh-mcp. Format follows Keep a Changelog.
 - `vps_quote` stops with an error when OVHcloud answers without a usable cart or item id. Before, it sent requests to `/order/cart/undefined` and `/item/NaN` paths, and an item id of `null`, an empty string or `false` became item 0.
 
 ### Added
-- `npm run validate:sweep` calls every GET operation in OVHcloud's official v1 and v2 schema with a real key, GET only. `npm run validate:schema` checks every request the tools build, writes included, against the live schema without sending anything, and `npm run validate:schema-proof` shows that check rejects 25 known-bad requests. Results in `docs/research/live-sweep-2026-11-30.md`.
+- `npm run validate:sweep` calls every GET operation in OVHcloud's official v1 and v2 schema with a real key, GET only. `npm run validate:schema` checks every request the tools build, writes included, against the live schema without sending anything, and `npm run validate:schema-proof` proves that check can fail, with 26 rejection cases and 5 acceptance cases. Results in `docs/research/live-sweep-2026-11-30.md`.
 - `test/every-tool.ts` calls all 57 tools with every enum value, nested ones included, against a mock, and fails on any tool error.
 
 ## [0.2.0] - 2026-11-30

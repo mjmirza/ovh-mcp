@@ -6,7 +6,7 @@ export type ApiName = "v1" | "v2";
 export type Param = { name?: string; paramType: string; required?: boolean; fullType?: string; dataType?: string };
 export type Op = { httpMethod: string; parameters?: Param[]; apiStatus?: { value?: string }; noAuthentication?: boolean };
 type Prop = { type: string; fullType?: string; required?: boolean; readOnly?: boolean; canBeNull?: boolean };
-export type Model = { properties?: Record<string, Prop>; enum?: string[] };
+export type Model = { properties?: Record<string, Prop>; enum?: string[]; enumType?: string };
 type Section = { apis: Array<{ path: string; operations: Op[] }>; models?: Record<string, Model> };
 export type Route = { api: ApiName; section: string; method: string; template: string; re: RegExp; specificity: number; op: Op; models: Record<string, Model> };
 
@@ -100,7 +100,13 @@ export function checkValue(value: unknown, type: string, where: string, out: str
   if (FORMAT[base]) { if (typeof value !== "string" || !FORMAT[base](value)) out.push(`${where}=${JSON.stringify(value)} is not a valid ${base}`); return; }
   const model = models[base];
   if (!model || base.includes("<")) { out.push(`${where} has type ${type}, which this check cannot resolve`); return; }
-  if (model.enum) { if (!model.enum.includes(value as string)) out.push(`${where}=${JSON.stringify(value)} is not in ${base}`); return; }
+  if (model.enum) {
+    // An enum of longs, such as freefax.QuantityEnum, lists its values as strings but takes numbers.
+    const numeric = !!model.enumType && !!NUMERIC[model.enumType];
+    const ok = numeric ? typeof value === "number" && NUMERIC[model.enumType as string](value) : typeof value === "string";
+    if (!ok || !model.enum.includes(String(value))) out.push(`${where}=${JSON.stringify(value)} is not in ${base}`);
+    return;
+  }
   if (!model.properties) { out.push(`${where} has model ${base} with no properties to check`); return; }
   if (typeof value !== "object" || Array.isArray(value)) { out.push(`${where} must be an object (${base})`); return; }
   const obj = value as Record<string, unknown>;
