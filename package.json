@@ -49,6 +49,8 @@
     "test:offline": "tsx test/http.ts && tsx test/safety-guards.ts && tsx test/api-shape.ts && tsx test/token-budget.ts && tsx test/setup.ts && tsx test/workspaces.ts && tsx test/map.ts && tsx test/audit.ts && tsx test/spend.ts && tsx test/superpowers.ts && tsx test/http-transport.ts && tsx test/cli.ts && tsx test/release-tag.ts",
     "test:safety": "tsx test/safety-guards.ts",
     "validate:live": "npm run build && tsx test/live-validate.ts",
+    "validate:schema": "tsx test/schema-conformance.ts",
+    "validate:sweep": "tsx test/live-sweep.ts",
     "hygiene": "fallow dead-code",
     "prepublishOnly": "npm run build && npm run test:offline",
     "dev:web": "vite --config web/vite.config.ts",

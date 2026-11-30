@@ -1,4 +1,5 @@
 // Offline test helpers: a recording fetch mock, an in-memory MCP client, and a tiny assert.
+import { appendFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -43,6 +44,8 @@ export function mockFetch(routes: Route[], delayMs = 0): void {
     const req: Sent = { method: init.method ?? "GET", url, path: u.pathname.replace(/^\/(1\.0|v2)/, ""), headers: (init.headers ?? {}) as Record<string, string>, body: typeof init.body === "string" ? init.body : "" };
     if (u.pathname === "/1.0/auth/time") return new Response(String(Math.floor(Date.now() / 1000) + 5), { status: 200 });
     sent.push(req);
+    // Set by test/schema-conformance.ts to check every request a tool builds against the live schema.
+    if (process.env.OVH_MCP_SCHEMA_LOG) appendFileSync(process.env.OVH_MCP_SCHEMA_LOG, JSON.stringify({ method: req.method, api: u.pathname.startsWith("/v2") ? "v2" : "v1", path: req.path, body: req.body }) + "\n");
     inFlight++;
     peakInFlight = Math.max(peakInFlight, inFlight);
     try {
