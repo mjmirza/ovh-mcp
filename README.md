@@ -448,6 +448,8 @@ To see what any endpoint does before you ask your assistant to call it, the publ
 
 The offline suite runs on every push against a mocked OVHcloud. It covers request signing and clock sync, every safety guard, the request bodies against the official schema, the token budget, setup including Ctrl+C and a closed terminal, workspaces, the map and its server, the audit, spend history, the newer tools, MCP elicitation, structured output, resources, prompts, completions, the HTTP transport, and the command line. The live run, described above, covers the real API.
 
+Two wider checks go past ovh-mcp's own tools. `npm run validate:sweep` calls every one of the 4,421 GET operations in OVHcloud's official v1 and v2 schema with a real key, GET only. `npm run validate:schema` checks every request the tools build, writes included, against the live schema without sending anything: route, method, path and query values, and every body field. On 30 November 2026 all 927 requests from every tool conformed, and all 79 GET routes ovh-mcp uses on the EU API answered. The sweep also found three tool bugs, fixed in 0.2.1. `npm run validate:schema-proof` proves the check can fail: 26 rejection cases and 5 acceptance cases. The full result, including the 15 schema routes that answered as an invalid URL for this account, is in [docs/research/live-sweep-2026-11-30.md](docs/research/live-sweep-2026-11-30.md).
+
 ### The matrix
 
 Every row was read on 29 November 2026. Tool counts come from each server's code, not its README. OVHcloud's server is closed source, so its count comes from its public tool catalog. Full detail and a link per row in [docs/research/competitors-2026-11-29.md](docs/research/competitors-2026-11-29.md).

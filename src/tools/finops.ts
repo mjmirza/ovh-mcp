@@ -68,6 +68,10 @@ function fillMonths(months: MonthTotal[]): MonthTotal[] {
 }
 
 /** Months whose net bill rose past the median of the three before by `ratio` and by `minRise`. */
+// Each subsidiary's public catalog is served by one OVHcloud API (checked live, 30 Nov 2026).
+const CA_SUBSIDIARIES = new Set(["ASIA", "AU", "CA", "IN", "QC", "SG", "WE", "WS"]);
+const endpointFor = (sub: string): OvhConfig["endpoint"] => (sub === "US" ? "ovh-us" : CA_SUBSIDIARIES.has(sub) ? "ovh-ca" : "ovh-eu");
+
 export function detectAnomalies(months: MonthTotal[], ratio = 1.25, minRise = 5): Anomaly[] {
   const sorted = fillMonths(months);
   const out: Anomaly[] = [];
@@ -211,7 +215,7 @@ export function registerFinopsTools(server: McpServer, cfg: OvhConfig): void {
     subsidiaries: z.array(z.string().regex(/^[A-Za-z]{2,4}$/)).min(1).max(12).optional().describe("Default FR, DE, GB, ES, IT, PL, CA, US."),
   }, async (a) => {
     const subs = ((a.subsidiaries ?? ["FR", "DE", "GB", "ES", "IT", "PL", "CA", "US"]) as string[]).map((s) => s.toUpperCase());
-    const cats = await Promise.all(subs.map(async (sub) => ({ sub, c: await maybe(vpsCatalog(cfg, sub)) })));
+    const cats = await Promise.all(subs.map(async (sub) => ({ sub, c: await maybe(vpsCatalog({ ...cfg, endpoint: endpointFor(sub) }, sub)) })));
     const rows: Json[] = [];
     for (const { sub, c } of cats) {
       if (!c) continue;

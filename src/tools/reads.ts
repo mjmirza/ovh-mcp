@@ -42,6 +42,9 @@ function vpsView(v: Json, ips?: unknown): Json {
   };
 }
 
+// OVHcloud ip.IpTypeEnum, the only values GET /ip accepts for type (schema of 30 Nov 2026).
+const IP_TYPES = ["cdn", "cloud", "dedicated", "failover", "hosted_ssl", "housing", "loadBalancing", "mail", "overthebox", "pcc", "pci", "private", "vpn", "vps", "vrack", "xdsl"] as const;
+
 export function registerReadTools(server: McpServer, cfg: OvhConfig): void {
   const lim = (n?: number) => n ?? cfg.maxItems;
   const reg = (toolName: string, title: string, description: string, inputSchema: Record<string, z.ZodTypeAny>, run: (a: any) => Promise<unknown>) => // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -195,7 +198,9 @@ export function registerReadTools(server: McpServer, cfg: OvhConfig): void {
     return { scope: "account", ...fanOutView(f) };
   });
 
-  reg("ip_list", "IP blocks", "Your IP blocks with type, what they route to and their description.", { type: z.string().max(40).optional().describe("Filter, for example failover or vps."), limit: limitArg, verbose }, async (a) => {
+  reg("ip_list", "IP blocks", "Your IP blocks with type, what they route to and their description.", { type: z.string().max(40).optional().describe("Filter by IP type, for example failover or vps."), limit: limitArg, verbose }, async (a) => {
+    // Checked here, not in the schema, to keep the tool list small. OVHcloud would answer 400.
+    if (a.type !== undefined && !(IP_TYPES as readonly string[]).includes(a.type)) throw new Error(`needs a type OVHcloud accepts: ${IP_TYPES.join(", ")}.`);
     return fanOutView(await fanOut(await get(cfg, "/ip", { type: a.type }), lim(a.limit), async (b) => {
       const d = await get(cfg, `/ip/${seg(b)}`);
       return a.verbose ? d : { ...pick(d, ["ip", "type", "description", "country", "canBeTerminated"]), routedTo: d.routedTo?.serviceName };
