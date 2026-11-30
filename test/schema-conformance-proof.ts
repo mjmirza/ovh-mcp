@@ -1,5 +1,5 @@
 // Proves the schema check can fail: each known-bad request must be rejected, each good one passed.
-// The bad cases are the counterexamples found in three rounds of attacking the check.
+// The bad cases are the counterexamples found in four rounds of attacking the check.
 import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,6 +33,9 @@ const cases: Array<{ name: string; expect: "fail" | "pass"; recs: Rec[] }> = [
   { name: "IPv4 block with an IPv6 prefix length", expect: "fail", recs: [{ method: "DELETE", api: "v1", path: "/vps/x/backupftp/access/192.0.2.1%2F128" }] },
   { name: "long outside the 64-bit range", expect: "fail", recs: [{ method: "DELETE", api: "v1", path: "/domain/zone/example.com/record/10000000000000000000000000000000000000000" }] },
   { name: "a v1 section name is not a v2 schema document", expect: "fail", recs: [{ method: "GET", api: "v1", path: "/vps" }, { method: "GET", api: "v2", path: "/vps.json" }] },
+  { name: "timezone offset out of range", expect: "fail", recs: [{ method: "POST", api: "v1", path: "/order/cart", body: { ovhSubsidiary: "DE", expire: "2026-12-31T23:59:59+99:99" } }] },
+  { name: "offset minutes of 60", expect: "fail", recs: [{ method: "POST", api: "v1", path: "/order/cart", body: { ovhSubsidiary: "DE", expire: "2026-12-31T23:59:59+00:60" } }] },
+  { name: "a real offset passes", expect: "pass", recs: [{ method: "POST", api: "v1", path: "/order/cart", body: { ovhSubsidiary: "DE", expire: "2026-12-31T23:59:59+05:30" } }] },
   { name: "bare date where the schema says datetime passes, as OVHcloud accepts it", expect: "pass", recs: [{ method: "POST", api: "v1", path: "/order/cart", body: { ovhSubsidiary: "DE", expire: "2026-12-31" } }] },
   { name: "valid cart creation passes", expect: "pass", recs: [{ method: "POST", api: "v1", path: "/order/cart", body: { description: "x", ovhSubsidiary: "DE" } }] },
   { name: "valid catalog read passes", expect: "pass", recs: [{ method: "GET", api: "v1", path: "/order/catalog/public/vps", query: [["ovhSubsidiary", "DE"]] }] },

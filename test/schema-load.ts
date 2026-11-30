@@ -46,9 +46,17 @@ const realTime = (s: string): boolean => {
   const m = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(s);
   return !!m && +m[1] < 24 && +m[2] < 60 && (m[3] === undefined || +m[3] < 60);
 };
+// A UTC offset lies between -12:00 and +14:00 with minutes under 60.
+const realOffset = (o: string | undefined): boolean => {
+  if (o === undefined || o === "Z") return true;
+  const m = /^([+-])(\d{2}):?(\d{2})$/.exec(o);
+  if (!m || +m[3] >= 60) return false;
+  const minutes = +m[2] * 60 + +m[3];
+  return m[1] === "+" ? minutes <= 14 * 60 : minutes <= 12 * 60;
+};
 const realDatetime = (s: string): boolean => {
   const m = DATETIME.exec(s);
-  return !!m && realDate(m[1]) && realTime(m[2]);
+  return !!m && realDate(m[1]) && realTime(m[2]) && realOffset(m[3]);
 };
 const DURATION = /^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

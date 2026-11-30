@@ -200,7 +200,7 @@ export function registerReadTools(server: McpServer, cfg: OvhConfig): void {
 
   reg("ip_list", "IP blocks", "Your IP blocks with type, what they route to and their description.", { type: z.string().max(40).optional().describe("Filter by IP type, for example failover or vps."), limit: limitArg, verbose }, async (a) => {
     // Checked here, not in the schema, to keep the tool list small. OVHcloud would answer 400.
-    if (a.type !== undefined && !(IP_TYPES as readonly string[]).includes(a.type)) throw new Error(`type must be one of ${IP_TYPES.join(", ")}.`);
+    if (a.type !== undefined && !(IP_TYPES as readonly string[]).includes(a.type)) throw new Error(`needs a type OVHcloud accepts: ${IP_TYPES.join(", ")}.`);
     return fanOutView(await fanOut(await get(cfg, "/ip", { type: a.type }), lim(a.limit), async (b) => {
       const d = await get(cfg, `/ip/${seg(b)}`);
       return a.verbose ? d : { ...pick(d, ["ip", "type", "description", "country", "canBeTerminated"]), routedTo: d.routedTo?.serviceName };

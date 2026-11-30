@@ -96,13 +96,14 @@ async function buildVpsQuote(cfg: OvhConfig, a: QuoteArgs): Promise<Json> {
   const expire = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
   const cart = await call(cfg, "POST", "/order/cart", { ovhSubsidiary: sub, description: QUOTE_TAG, expire });
   // Stop on a reply without ids rather than build /order/cart/undefined or /item/NaN paths.
-  if (typeof cart?.cartId !== "string" || !cart.cartId) throw new Error("OVHcloud created no cart id, so nothing was quoted.");
+  if (typeof cart?.cartId !== "string" || !cart.cartId) throw new Error("missing cart id in the OVHcloud answer, so nothing was quoted.");
   const cartId = cart.cartId;
   const c = seg(cartId);
   await call(cfg, "POST", `/order/cart/${c}/assign`);
   const item = await call(cfg, "POST", `/order/cart/${c}/vps`, { planCode: a.plan_code, duration, pricingMode: mode, quantity: 1 });
-  const itemId = Number(item?.itemId);
-  if (!Number.isSafeInteger(itemId)) throw new Error("OVHcloud added no cart item, so nothing was quoted.");
+  // OVHcloud returns itemId as a number. Anything else (absent, null, "", false) must not become item 0.
+  const itemId = item?.itemId;
+  if (typeof itemId !== "number" || !Number.isSafeInteger(itemId)) throw new Error("missing cart item id in the OVHcloud answer, so nothing was quoted.");
 
   const required = ((await call(cfg, "GET", `/order/cart/${c}/item/${itemId}/requiredConfiguration`)) as Json[]) ?? [];
   const allowed = (label: string): string[] | undefined => required.find((r) => r.label === label)?.allowedValues;
