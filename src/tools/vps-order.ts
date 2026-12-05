@@ -208,19 +208,21 @@ export function registerVpsOrderTools(server: McpServer, cfg: OvhConfig): void {
         }
         const refused = guard(cfg, { method: "POST", path: `/order/cart/${c}/checkout`, confirm: a.confirm, label: `Ordering cart ${a.cart_id}`, preview: priceLine });
         if (refused) return refused;
-        const blocked = await checkOrder(cfg, { cartId: a.cart_id, windowHours: cfg.duplicateWindowHours ?? 24, overrideReason: a.duplicate_override_reason, subsidiary: () => subsidiary(cfg) });
+        const check = () => checkOrder(cfg, { cartId: a.cart_id, windowHours: cfg.duplicateWindowHours ?? 24, overrideReason: a.duplicate_override_reason, subsidiary: () => subsidiary(cfg) });
+        const blocked = await check();
         if (blocked) return text(blocked, true);
         const asked = await askHuman(server, `Place a billed VPS order for ${fresh.withTax} ${fresh.currency} with tax?`);
         if (asked === "decline") return text(HUMAN_DECLINED, true);
-        if (asked === "accept") {
-          // The person may answer minutes later, so the price is checked again before ordering.
-          const after = priceView(await call(cfg, "GET", `/order/cart/${c}/checkout`));
-          if (after.withTax === undefined || !Number.isFinite(Number(after.withTax)) || Math.abs(Number(after.withTax) - a.expected_total) > 0.005) return text(`Refused. The price changed while you were deciding: it is now ${after.withTax} ${after.currency} with tax. Run vps_quote again.`, true);
-        }
-        const claimed = reserveCart(a.cart_id, cfg.duplicateWindowHours ?? 24, a.duplicate_override_reason);
+        // The person may answer minutes later, so stock and orders are read again.
+        const stale = asked === "accept" ? await check() : undefined;
+        if (stale) return text(stale, true);
+        // The price is the last read, so nothing the guard waited on can move it unseen.
+        const after = priceView(await call(cfg, "GET", `/order/cart/${c}/checkout`));
+        if (after.withTax === undefined || !Number.isFinite(Number(after.withTax)) || Math.abs(Number(after.withTax) - a.expected_total) > 0.005) return text(`Refused. The price changed before checkout: it is now ${after.withTax} ${after.currency} with tax. Nothing was ordered. Run vps_quote again.`, true);
+        const claimed = reserveCart(cfg, a.cart_id, cfg.duplicateWindowHours ?? 24, a.duplicate_override_reason);
         if (claimed) return text(claimed, true);
         const order = await call(cfg, "POST", `/order/cart/${c}/checkout`, { autoPayWithPreferredPaymentMethod: a.auto_pay === true, waiveRetractationPeriod: false }).catch((err) => {
-          releaseCart(a.cart_id, err);
+          releaseCart(cfg, a.cart_id, err);
           throw err;
         });
         return text({

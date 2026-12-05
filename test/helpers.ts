@@ -1,5 +1,7 @@
 // Offline test helpers: a recording fetch mock, an in-memory MCP client, and a tiny assert.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -9,6 +11,9 @@ import { resetClock } from "../src/http.js";
 import { resetRights } from "../src/tools/common.js";
 import { resetCatalogs } from "../src/catalog.js";
 import { resetOrderGuard } from "../src/order-guard.js";
+
+// Order reservations and saved accounts go to a throwaway home, never the real ~/.ovh-mcp.
+process.env.OVH_MCP_HOME ||= mkdtempSync(join(tmpdir(), "ovh-mcp-test-"));
 
 export const KEYS = { ak: "AppKeyAAAA1234567", as: "AppSecretBBBBBBBBBBBBBBBBBBBBBBBBB", ck: "ConsumerCCCCCCCCCCCCCCCCCCCCCCCCC" };
 

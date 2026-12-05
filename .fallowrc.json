@@ -14,6 +14,7 @@
     "test/http.ts",
     "test/live-validate.ts",
     "test/map.ts",
+    "test/order-guard-other-process.ts",
     "test/release-tag.ts",
     "test/safety-guards.ts",
     "test/setup.ts",

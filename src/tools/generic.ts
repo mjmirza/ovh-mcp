@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { OvhConfig } from "../config.js";
 import { ovhRequestFull } from "../http.js";
-import { isWrite, normalizeMethod } from "../security.js";
+import { isWrite, normalizeMethod, normalizePath } from "../security.js";
 import { resultBlocks } from "../format.js";
 import { classifyCost, normalizeCostPath } from "../cost.js";
 import { checkOrder, releaseCart, reserveCart } from "../order-guard.js";
@@ -45,20 +45,24 @@ export function registerGenericTools(server: McpServer, cfg: OvhConfig): void {
         }
         // A raw cart checkout gets the same stock and duplicate checks as vps_order.
         const cartId = api === "v1" && method === "POST" ? /^\/order\/cart\/([^/]+)\/checkout$/.exec(normalizeCostPath(args.path))?.[1] : undefined;
+        // The request layer would refuse a bad path; refusing it first keeps the cart unclaimed.
+        if (cartId) normalizePath(args.path);
         if (isWrite(method)) {
           const refused = guard(cfg, { api, method, path: args.path, confirm: args.confirm, label: `${method} request` });
           if (refused) return refused;
-          if (cartId) {
-            const blocked = await checkOrder(cfg, { cartId, windowHours: cfg.duplicateWindowHours ?? 24, overrideReason: args.duplicate_override_reason, subsidiary: () => subsidiary(cfg) });
-            if (blocked) return text(blocked, true);
-          }
+          const check = () => (cartId ? checkOrder(cfg, { cartId, windowHours: cfg.duplicateWindowHours ?? 24, overrideReason: args.duplicate_override_reason, subsidiary: () => subsidiary(cfg) }) : Promise.resolve(undefined));
+          const blocked = await check();
+          if (blocked) return text(blocked, true);
           const cost = classifyCost(api, method, args.path);
-          if (cost.hit && (await askHuman(server, `Raw billed request. ${cost.reason}. No price check is possible here; prefer vps_quote and vps_order.`)) === "decline") return text(HUMAN_DECLINED, true);
-          const claimed = cartId ? reserveCart(cartId, cfg.duplicateWindowHours ?? 24, args.duplicate_override_reason) : undefined;
+          const asked = cost.hit ? await askHuman(server, `Raw billed request. ${cost.reason}. No price check is possible here; prefer vps_quote and vps_order.`) : "unsupported";
+          if (asked === "decline") return text(HUMAN_DECLINED, true);
+          const stale = asked === "accept" ? await check() : undefined;
+          if (stale) return text(stale, true);
+          const claimed = cartId ? reserveCart(cfg, cartId, cfg.duplicateWindowHours ?? 24, args.duplicate_override_reason) : undefined;
           if (claimed) return text(claimed, true);
         }
         const first = await ovhRequestFull(cfg, { api, method, path: args.path, query: args.query, body }).catch((err) => {
-          if (cartId) releaseCart(cartId, err);
+          if (cartId) releaseCart(cfg, cartId, err);
           throw err;
         });
         let data = first.data;

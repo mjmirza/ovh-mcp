@@ -1,5 +1,12 @@
 // Duplicate-order and stock guard. No network: every refusal is proven by the checkout POST that never left.
+import { spawnSync } from "node:child_process";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { registerAllTools } from "../src/tools/register.js";
 import { sameOrder, type OrderShape } from "../src/order-guard.js";
+import type { OvhConfig } from "../src/config.js";
 import { assert, cfgWith, client, done, mockFetch, on, sent, type Route } from "./helpers.js";
 
 // Properties of sameOrder over generated inputs. A failure prints the seed to replay it.
@@ -14,15 +21,22 @@ const rnd = (n: number) => {
 };
 const pick = <T>(xs: T[]): T => xs[rnd(xs.length)]!;
 const PLANS = ["vps-2025-model1", "VPS-2025-MODEL1", "24sk50-v1", "24ska01"];
-const DCS = ["DE", "de", "gra", "GRA", "fra", undefined];
-const LABELS = ["vps_os", "dedicated_os", "region"];
-const VALUES = ["Ubuntu 24.04", "none_64.en", "europe", "Debian 12"];
+const LABELS = ["vps_os", "dedicated_os", "region", "dedicated_datacenter"];
+const VALUES = ["Ubuntu 24.04", "none_64.en", "europe", "GRA", "gra", "fra"];
+const HW = ["ram-32g-ecc-2400", "ram-64g-ecc-2400", "softraid-2x4000sa"];
 const gen = (): OrderShape => {
+  const planCode = pick(PLANS);
   const config: Record<string, string> = {};
   for (const l of LABELS) if (rnd(2)) config[l] = pick(VALUES);
-  const location = pick(DCS);
-  return { planCode: pick(PLANS), ...(location ? { location } : {}), config };
+  const options = HW.filter(() => rnd(3) === 0).map((h) => `${h}-${planCode.toLowerCase()}`);
+  if (rnd(2)) options.push("option-linux");
+  return { planCode, config, options };
 };
+// Hardware options are the plan-specific ones, for example ram-64g-ecc-2400-24sk50-v1.
+const hw = (o: OrderShape) => new Set((o.options ?? []).map((x) => x.toLowerCase()).filter((x) => x.endsWith(`-${o.planCode.toLowerCase()}`)));
+const sub = (x: Set<string>, y: Set<string>) => [...x].every((v) => y.has(v));
+const hwOk = (a: OrderShape, b: OrderShape) => sub(hw(a), hw(b)) || sub(hw(b), hw(a));
+const differs = (a: OrderShape, b: OrderShape) => Object.keys(a.config).some((k) => k in b.config && a.config[k]!.toLowerCase() !== b.config[k]!.toLowerCase());
 const prop = (label: string, check: (a: OrderShape, b: OrderShape) => boolean) => {
   for (let i = 0; i < 500; i++) {
     const a = gen();
@@ -34,13 +48,17 @@ const prop = (label: string, check: (a: OrderShape, b: OrderShape) => boolean) =
 prop("sameOrder is reflexive", (a) => sameOrder(a, a));
 prop("sameOrder is symmetric", (a, b) => sameOrder(a, b) === sameOrder(b, a));
 prop("a different plan code is never the same order", (a, b) => a.planCode.toLowerCase() === b.planCode.toLowerCase() || !sameOrder(a, b));
-prop("two known, different locations are never the same order", (a, b) => !a.location || !b.location || a.location.toLowerCase() === b.location.toLowerCase() || !sameOrder(a, b));
-prop("a shared label with a different value is never the same order", (a, b) => !Object.keys(a.config).some((k) => k in b.config && a.config[k] !== b.config[k]) || !sameOrder(a, b));
-prop("plan and location alone decide when no label is shared", (a, b) => {
-  const shared = Object.keys(a.config).some((k) => k in b.config);
-  const loc = !a.location || !b.location || a.location.toLowerCase() === b.location.toLowerCase();
-  return shared || sameOrder(a, b) === (a.planCode.toLowerCase() === b.planCode.toLowerCase() && loc);
-});
+prop("a shared label with a different value is never the same order", (a, b) => !differs(a, b) || !sameOrder(a, b));
+prop("hardware where neither side's options all appear on the other is never the same order", (a, b) => hwOk(a, b) || !sameOrder(a, b));
+prop("plan, shared labels and hardware decide, a field missing on one side matches", (a, b) => sameOrder(a, b) === (a.planCode.toLowerCase() === b.planCode.toLowerCase() && !differs(a, b) && hwOk(a, b)));
+assert(
+  "a past order without its datacenter still matches the cart (gra + europe vs europe)",
+  sameOrder({ planCode: "24sk50-v1", config: { dedicated_datacenter: "gra", region: "europe" } }, { planCode: "24sk50-v1", config: { region: "europe" } }),
+);
+assert(
+  "a 32 GB and a 64 GB KS in the same place are different orders",
+  !sameOrder({ planCode: "24sk50-v1", config: { dedicated_datacenter: "gra" }, options: ["ram-32g-ecc-2400-24sk50-v1"] }, { planCode: "24sk50-v1", config: { dedicated_datacenter: "gra" }, options: ["ram-64g-ecc-2400-24sk50-v1"] }),
+);
 
 const CART = "a19d3db3-0643-4dfa-b188-d079a558b07b";
 const KS = "c29d3db3-0643-4dfa-b188-d079a558b07b";
@@ -219,6 +237,138 @@ const vpsPast = (hoursAgo: number, dc = "DE"): Past => ({ id: 900, hoursAgo, pla
   const c = await client(billed);
   await c.call("vps_order", order);
   assert("the guard itself sends no write", sent.filter((s) => s.method !== "GET").length === 1);
+  await c.close();
+}
+
+// A client that answers the billed-action question, and runs onAsk while the person decides.
+async function asking(cfg: OvhConfig, onAsk: () => void) {
+  const server = new McpServer({ name: "ovh-mcp", version: "test" });
+  registerAllTools(server, cfg, {});
+  const [x, y] = InMemoryTransport.createLinkedPair();
+  const c = new Client({ name: "t", version: "1" }, { capabilities: { elicitation: { form: {} } } });
+  c.setRequestHandler(ElicitRequestSchema, async () => {
+    onAsk();
+    return { action: "accept", content: { proceed: true } };
+  });
+  await Promise.all([server.connect(x), c.connect(y)]);
+  return async (name: string, args: Record<string, unknown>) => {
+    const r = (await c.callTool({ name, arguments: args })) as { isError?: boolean; content: Array<{ text: string }> };
+    return { isError: !!r.isError, text: r.content.map((t) => t.text).join("\n") };
+  };
+}
+
+// Stock and history are read again after the person answers, right before checkout.
+{
+  let stock = "available";
+  mockFetch([...vpsCart().filter((_, i) => i !== 5), on("GET", "/vps/order/rule/datacenter", () => ({ datacenters: [{ datacenter: "DE", status: stock, linuxStatus: stock }] })), ...history([])]);
+  const call = await asking(billed, () => (stock = "out-of-stock"));
+  const r = await call("vps_order", order);
+  assert("stock gone while the person decides is refused", r.isError && r.text.includes("STOCK GUARD") && checkouts() === 0);
+  const past: Past[] = [];
+  mockFetch([...vpsCart(), ...history(past)]);
+  const call2 = await asking(billed, () => past.push(vpsPast(0)));
+  const r2 = await call2("vps_order", order);
+  assert("a duplicate placed while the person decides is refused", r2.isError && r2.text.includes("DUPLICATE GUARD") && checkouts() === 0);
+  const ksPast: Past[] = [];
+  mockFetch([...ksCart("72H"), ...history(ksPast)]);
+  const call3 = await asking(billed, () => ksPast.push({ id: 5, hoursAgo: 0, plan: "24sk50-v1", configs: [{ label: "dedicated_datacenter", value: "gra" }] }));
+  const r3 = await call3("ovh_request", { method: "POST", path: `/order/cart/${KS}/checkout`, body: {}, confirm: true });
+  assert("raw checkout: a duplicate placed while the person decides is refused", r3.isError && r3.text.includes("DUPLICATE GUARD") && checkouts() === 0);
+}
+
+// The price is read again as the last step, after the stock and history reads.
+{
+  let stockRead = false;
+  mockFetch([
+    ...vpsCart().filter((_, i) => i !== 5 && i !== 6),
+    on("GET", "/vps/order/rule/datacenter", () => ((stockRead = true), { datacenters: [{ datacenter: "DE", status: "available" }] })),
+    on("GET", `/order/cart/${CART}/checkout`, () => ({ prices: { withTax: { value: stockRead ? 999 : 27.95, currencyCode: "EUR" }, withoutTax: { value: 1 } } })),
+    ...history([]),
+  ]);
+  const c = await client(billed);
+  const r = await c.call("vps_order", order);
+  assert("a price that moves during the guard's reads is refused", r.isError && r.text.includes("999") && checkouts() === 0);
+  await c.close();
+}
+
+// Missing datacenter in the past order, and different hardware, through a raw checkout.
+{
+  const raw = { method: "POST", path: `/order/cart/${KS}/checkout`, body: {}, confirm: true };
+  mockFetch([...ksCart("72H"), ...history([{ id: 6, hoursAgo: 2, plan: "24sk50-v1", configs: [{ label: "region", value: "europe" }] }])]);
+  let c = await client(billed);
+  let r = await c.call("ovh_request", raw);
+  assert("raw checkout: a past order without its datacenter is still a duplicate", r.isError && r.text.includes("DUPLICATE GUARD") && checkouts() === 0);
+  await c.close();
+  const extra: Route = on("GET", /^\/me\/order\/7\/details$/, [1, 3]);
+  const ram64: Route = on("GET", /^\/me\/order\/7\/details\/3\/extension$/, { order: { configurations: [], plan: { code: "ram-64g-ecc-2400-24sk50-v1" } } });
+  mockFetch([...ksCart("72H").map((rt) => (q: Parameters<Route>[0]) => rt({ ...q })), extra, ram64, ...history([{ id: 7, hoursAgo: 2, plan: "24sk50-v1", configs: [{ label: "dedicated_datacenter", value: "gra" }] }])]);
+  c = await client(billed);
+  r = await c.call("ovh_request", raw);
+  assert("raw checkout: the same 64 GB KS bought 2h ago is a duplicate", r.isError && r.text.includes("DUPLICATE GUARD") && checkouts() === 0);
+  await c.close();
+  const ram32: Route = on("GET", /^\/me\/order\/7\/details\/3\/extension$/, { order: { configurations: [], plan: { code: "ram-32g-ecc-2400-24sk50-v1" } } });
+  mockFetch([...ksCart("72H"), extra, ram32, ...history([{ id: 7, hoursAgo: 2, plan: "24sk50-v1", configs: [{ label: "dedicated_datacenter", value: "gra" }] }])]);
+  c = await client(billed);
+  r = await c.call("ovh_request", raw);
+  assert("raw checkout: a 32 GB KS bought 2h ago does not block a 64 GB one", !r.isError && checkouts() === 1);
+  await c.close();
+}
+
+// Dedicated stock is an allowlist: only a delivery time in hours is in stock.
+for (const status of ["out-of-stock", "", "somethingNew"]) {
+  mockFetch([...ksCart(status), ...history([])]);
+  const c = await client(billed); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+  const r = await c.call("ovh_request", { method: "POST", path: `/order/cart/${KS}/checkout`, body: {}, confirm: true }); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+  assert(`dedicated availability ${JSON.stringify(status)} is refused`, r.isError && r.text.includes("STOCK GUARD") && checkouts() === 0);
+  if (status === "out-of-stock") assert("a dedicated refusal points to dedicated availability, not vps_datacenters", r.text.includes("/dedicated/server/datacenter/availabilities") && !r.text.includes("vps_datacenters"));
+  await c.close(); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+}
+
+// The window never rounds down to zero.
+{
+  const w = (v: string) => cfgWith({ OVH_MCP_DUPLICATE_WINDOW_HOURS: v }).duplicateWindowHours;
+  assert("a 0.5h window rounds up to 1h", w("0.5") === 1);
+  assert("a 1.2h window rounds up to 2h", w("1.2") === 2);
+  assert("0, negative or text keep the 24h default", w("0") === 24 && w("-3") === 24 && w("abc") === 24);
+  assert("the window is capped at 720h", w("9999") === 720);
+}
+
+// Missing or malformed data refuses, except a 404 detail extension.
+{
+  const cases: Array<[string, Route[]]> = [
+    ["an empty cart item", [on("GET", `/order/cart/${CART}/item/7`, {}), ...vpsCart(), ...history([])]],
+    ["a cart item with a blank plan and product", [on("GET", `/order/cart/${CART}/item/7`, { itemId: 7, productId: "", settings: { planCode: "" }, configurations: [] }), ...vpsCart(), ...history([])]],
+    ["a null order history", [...vpsCart(), on("GET", "/me/order", null), ...history([])]],
+    ["a history detail without a plan", [...vpsCart(), on("GET", /^\/me\/order\/\d+\/details\/1\/extension$/, { order: {} }), ...history([vpsPast(1, "GRA")])]],
+    ["a null stock answer", [...vpsCart().filter((_, i) => i !== 5), on("GET", "/vps/order/rule/datacenter", null), ...history([])]],
+  ];
+  for (const [label, routes] of cases) {
+    mockFetch(routes);
+    const c = await client(billed); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+    const r = await c.call("vps_order", order); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+    assert(`${label} refuses the checkout`, r.isError && r.text.includes("Nothing was ordered") && checkouts() === 0);
+    await c.close(); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+  }
+}
+
+// A path the request layer rejects never claims the cart.
+{
+  mockFetch([...ksCart("72H"), ...history([])]);
+  const c = await client(billed);
+  const bad = await c.call("ovh_request", { method: "POST", path: `/1.0/order/cart/${KS}/checkout`, body: {}, confirm: true });
+  const good = await c.call("ovh_request", { method: "POST", path: `/order/cart/${KS}/checkout`, body: {}, confirm: true });
+  assert("a rejected path leaves the cart usable", bad.isError && !good.isError && checkouts() === 1);
+  await c.close();
+}
+
+// Another process, or a restart, sees the reservation through the shared store.
+{
+  const shape = JSON.stringify([{ planCode: "vps-2025-model1", config: { vps_datacenter: "DE", vps_os: "Ubuntu 24.04" }, options: [] }]);
+  mockFetch([...vpsCart(), ...history([])]);
+  const other = spawnSync(process.execPath, ["--import", "tsx", "test/order-guard-other-process.ts", "d19d3db3-0643-4dfa-b188-d079a558b07b", shape], { encoding: "utf8", env: process.env });
+  const c = await client(billed);
+  const r = await c.call("vps_order", order);
+  assert("another process's checkout of the same order blocks this one", other.stdout === "claimed" && r.isError && r.text.includes("DUPLICATE GUARD") && checkouts() === 0);
   await c.close();
 }
 
