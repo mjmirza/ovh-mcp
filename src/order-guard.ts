@@ -30,10 +30,10 @@ const HOUR = 3600e3;
 const MAX_WINDOW_HOURS = 720;
 // The most orders a check reads, newest first. More in the window refuses with a way to narrow it.
 const MAX_ORDERS_READ = 100;
-// A lock is taken over only when its owner is dead here, or it comes from another host and is this old.
+// A local lock is taken over only from our own pid, a dead pid or an earlier boot. Another host's after this long.
 const FOREIGN_LOCK_STALE_MS = 10 * 60e3;
-// The critical section is synchronous and takes milliseconds, so a local lock this old is abandoned.
-const LOCAL_LOCK_STALE_MS = 2 * 60e3;
+// An unsent claim this old, with /me/order read and showing no pending order, no longer blocks an override.
+const UNSENT_RESOLVE_MS = 15 * 60e3;
 const LOCK_WAIT_MS = 5000;
 const VPS_PRODUCTS = new Set(["vps"]);
 const DEDICATED_PRODUCTS = new Set(["eco", "baremetalservers", "dedicated"]);
@@ -196,8 +196,8 @@ const alive = (pid: number) => {
 const bootMinute = () => Math.round((Date.now() - os.uptime() * 1000) / 60e3);
 
 /**
- * A local lock is abandoned when its pid is ours (our sections are synchronous), its pid is dead, it predates
- * the last boot, or it is older than the critical section could ever take. Another host's after 10 minutes.
+ * A local lock is abandoned when its pid is ours (our sections are synchronous), its pid is dead, or it predates
+ * the last boot. A live local owner is never taken over, however old. Another host's after 10 minutes.
  */
 function stealable(raw: string, mtime: number): boolean {
   let owner: Json | undefined;
@@ -209,8 +209,7 @@ function stealable(raw: string, mtime: number): boolean {
   const age = Date.now() - mtime;
   if (!owner || !isId(owner.pid) || !text(owner.host) || owner.host !== os.hostname()) return age > FOREIGN_LOCK_STALE_MS;
   if (owner.pid === process.pid || !alive(owner.pid)) return true;
-  if (typeof owner.boot === "number" && Math.abs(owner.boot - bootMinute()) > 2) return true;
-  return age > LOCAL_LOCK_STALE_MS;
+  return typeof owner.boot === "number" && Math.abs(owner.boot - bootMinute()) > 2;
 }
 
 /**
@@ -250,27 +249,38 @@ const storeTrouble = (err: unknown) =>
     : `Refused. The order reservations in ${storeFile()} could not be read or written, so a repeat purchase cannot be ruled out. ${NOTHING} A checkout may still be pending, so check billing kind orders (GET /me/order) before ordering again, then retry in a minute.`;
 const reusedCart = (cartId: string) => `DUPLICATE GUARD. Cart ${cartId} was already claimed for checkout from this account. The checkout may or may not have been sent. ${NOTHING} Check billing kind orders (GET /me/order) before building a new cart.`;
 
-/** With an override, only a claim that may still be in flight blocks; one OVHcloud accepted does not. */
-function twinIn(entries: Entry[], account: string, cartId: string, lines: OrderShape[], windowHours: number, overridden: boolean): string | undefined {
+/** Claims on the same order in other carts within the window. With an override, sent or cleared ones are left out. */
+function twinsOf(entries: Entry[], account: string, cartId: string, lines: OrderShape[], windowHours: number, overridden: boolean, cleared: Set<string> = new Set()): Entry[] {
+  const since = Date.now() - windowHours * HOUR;
+  return entries.filter((e) => e.account === account && e.cartId !== norm(cartId) && !(overridden && (e.sent || cleared.has(e.cartId))) && e.created >= since && e.lines.some((a) => lines.some((b) => sameOrder(a, b))));
+}
+
+/** With an override, only an unsent claim not yet cleared against /me/order blocks. */
+function twinIn(entries: Entry[], account: string, cartId: string, lines: OrderShape[], windowHours: number, overridden: boolean, cleared: Set<string> = new Set()): string | undefined {
   const now = Date.now();
-  const twin = entries.find((e) => e.account === account && e.cartId !== norm(cartId) && !(overridden && e.sent) && e.created >= now - windowHours * HOUR && e.lines.some((a) => lines.some((b) => sameOrder(a, b))));
+  const twin = twinsOf(entries, account, cartId, lines, windowHours, overridden, cleared)[0];
   if (!twin) return undefined;
   const age = Math.max(0, Math.round((now - twin.created) / HOUR));
-  const next = overridden ? "That checkout may still be in flight, so wait for it to finish, then check billing kind orders." : "If a second one is intended, pass duplicate_override_reason saying why.";
+  const from = new Date(twin.created + UNSENT_RESOLVE_MS).toISOString();
+  const next = !overridden
+    ? "If a second one is intended, pass duplicate_override_reason saying why."
+    : now < twin.created + UNSENT_RESOLVE_MS
+      ? `Its checkout was not confirmed. Check billing kind orders (GET /me/order) first. The override can pass this claim from ${from}, once /me/order can be read.`
+      : "Its checkout was not confirmed. Check billing kind orders (GET /me/order). The override passes this claim once /me/order can be read.";
   return `DUPLICATE GUARD. The same order was claimed for checkout in cart ${twin.cartId} ${age}h ago, within the ${windowHours}h window. ${NOTHING} ${next}`;
 }
 
 /**
- * Claims a cart for one checkout, atomically across processes. Returns a refusal when the cart,
- * or the same order in another cart, is already claimed. The override skips only the second check.
+ * Claims a cart for one checkout, atomically across processes. Refuses a reused cart, and the same order in
+ * another cart unless an override comes with that claim sent or cleared against /me/order by checkOrder.
  */
-export function claimOrder(account: string, cartId: string, lines: OrderShape[], windowHours: number, overrideReason?: string): string | undefined {
+export function claimOrder(account: string, cartId: string, lines: OrderShape[], windowHours: number, overrideReason?: string, cleared: Set<string> = new Set()): string | undefined {
   if (!lines.length) return `Refused. The cart was not checked before checkout. ${NOTHING}`;
   try {
     return locked((owned) => {
       const entries = readStore();
       if (entries.some((e) => e.account === account && e.cartId === norm(cartId))) return reusedCart(cartId);
-      const twin = twinIn(entries, account, cartId, lines, windowHours, !!overrideReason);
+      const twin = twinIn(entries, account, cartId, lines, windowHours, !!overrideReason, cleared);
       if (twin) return twin;
       const now = Date.now();
       owned();
@@ -297,13 +307,13 @@ export function markSent(cartId: string): void {
   }
 }
 
-const linesSeen = new Map<string, { account: string; lines: CartLine[] }>();
+const linesSeen = new Map<string, { account: string; lines: CartLine[]; cleared?: Set<string> }>();
 
 /** Claims the cart with the account and lines the last checkOrder read. */
 export function reserveCart(cartId: string, windowHours: number, overrideReason?: string): string | undefined {
   const seen = linesSeen.get(norm(cartId));
   if (!seen) return `Refused. The cart was not checked before checkout. ${NOTHING}`;
-  return claimOrder(seen.account, cartId, seen.lines, windowHours, overrideReason);
+  return claimOrder(seen.account, cartId, seen.lines, windowHours, overrideReason, seen.cleared);
 }
 
 /** Frees a claim when the checkout surely did not reach OVHcloud or was refused by it. */
@@ -455,7 +465,8 @@ export interface OrderCheck {
 
 /**
  * A refusal text when the checkout must not run, or undefined when it may. Reads only.
- * The override skips the repeat-order checks, never the reused-cart, validated-cart or stock check.
+ * The override skips the recent-order check, never the reused-cart, validated-cart or stock check, and never an
+ * unsent claim on the same order unless it is 15 minutes old and /me/order was read in this call.
  */
 export async function checkOrder(cfg: OvhConfig, o: OrderCheck): Promise<string | undefined> {
   let account: string;
@@ -491,9 +502,22 @@ export async function checkOrder(cfg: OvhConfig, o: OrderCheck): Promise<string 
     if (problem) return `STOCK GUARD. ${oneLine(problem, 300)}. ${NOTHING} ${hint}`;
   }
 
-  const twin = twinIn(entries, account, o.cartId, lines, o.windowHours, !!o.overrideReason);
+  const overridden = !!o.overrideReason;
+  const unsent = overridden ? twinsOf(entries, account, o.cartId, lines, o.windowHours, true) : [];
+  let cleared = new Set<string>();
+  if (unsent.length && unsent.every((e) => Date.now() - e.created >= UNSENT_RESOLVE_MS)) {
+    // A readable /me/order settles an old unsent claim. A matching order means it went through, which the override accepts.
+    try {
+      await recentOrders(cfg, new Date(Date.now() - o.windowHours * HOUR));
+      cleared = new Set(unsent.map((e) => e.cartId));
+    } catch {
+      /* unreadable history leaves the claim blocking */
+    }
+  }
+  linesSeen.set(norm(o.cartId), { account, lines, cleared });
+  const twin = twinIn(entries, account, o.cartId, lines, o.windowHours, overridden, cleared);
   if (twin) return twin;
-  if (o.overrideReason) return undefined;
+  if (overridden) return undefined;
   let past: PastOrder[];
   try {
     past = await recentOrders(cfg, new Date(Date.now() - o.windowHours * HOUR));

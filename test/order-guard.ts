@@ -665,7 +665,11 @@ for (const [label, fail] of [["a 503", { status: 503, body: { message: "down" } 
   mockFetch([]);
   writeFileSync(LOCK, JSON.stringify({ pid: 1, host: hostname(), boot: BOOT, id: "stuck" }));
   utimesSync(LOCK, new Date(Date.now() - 3 * 60e3), new Date(Date.now() - 3 * 60e3));
-  assert("a local lock held 3 minutes is stale, the critical section takes milliseconds", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
+  const held = claimOrder(ACCOUNT, CART, [vpsLine], 24);
+  assert("a live local owner is kept however long it holds the lock", typeof held === "string" && existsSync(LOCK) && readFileSync(LOCK, "utf8").includes('"stuck"'));
+  mockFetch([]);
+  writeFileSync(LOCK, JSON.stringify({ pid: 1, host: hostname(), boot: BOOT - 3, id: "container-pid-1-before-restart" }));
+  assert("a PID 1 lock from before a container restart is taken over by the boot minute", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
 }
 {
   mockFetch([]);
@@ -688,7 +692,7 @@ for (const [tool, args] of [["vps_order", order], ["ovh_request", { method: "POS
     mockFetch([on("POST", `/order/cart/${CART}/checkout`, () => { if (reply === "throw") throw new TypeError("fetch failed"); return reply; }), ...vpsCart(), ...history([])]);
     const c = await client(billed); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
     const r = await c.call(tool, args as Record<string, unknown>); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
-    assert(`${tool}: ${label} on the checkout POST ${kept ? "keeps" : "frees"} the claim`, r.isError && storeHas(CART) === kept);
+    assert(`${tool}: ${label} on the checkout POST ${kept ? "keeps" : "frees"} the claim, after exactly one POST`, r.isError && storeHas(CART) === kept && checkouts() === 1);
     await c.close(); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
   }
 }
@@ -709,6 +713,34 @@ for (const [tool, args] of [["vps_order", order], ["ovh_request", { method: "POS
     "a different vRack option alone does not make two servers different orders",
     sameOrder({ planCode: "24sk50-v1", config: {}, options: ["ram-64g-ecc-2400-24sk50-v1", "vrack-bandwidth-1000-upto-2000-24sk50-v1"] }, { planCode: "24sk50-v1", config: {}, options: ["ram-64g-ecc-2400-24sk50-v1", "vrack-bandwidth-2000-upto-4000-24sk50-v1"] }),
   );
+}
+
+// An unsent claim stops blocking the override after 15 minutes, once /me/order shows no such order.
+{
+  const reason = { duplicate_override_reason: "a second node on purpose, for the test" };
+  const unsent = (minutes: number) => writeEntries([{ account: ACCOUNT, cartId: "stuck", created: Date.now() - minutes * 60e3, expires: Date.now() + 700 * HOUR, lines: [vpsLine] }]);
+  mockFetch([...vpsCart(), ...history([])]);
+  unsent(5);
+  let c = await client(billed);
+  let r = await c.call("vps_order", { ...order, ...reason });
+  const at = new Date(Date.now() + 10 * 60e3).toISOString().slice(0, 15);
+  assert("an unsent claim 5 min old refuses, naming when the override will work and /me/order", r.isError && r.text.includes(at) && r.text.includes("/me/order") && !/wait for it to finish/.test(r.text) && checkouts() === 0);
+  await c.close();
+  mockFetch([...vpsCart(), ...history([])]);
+  unsent(20);
+  c = await client(billed);
+  r = await c.call("vps_order", { ...order, ...reason });
+  assert("an unsent claim 20 min old passes the override once /me/order shows no such order", !r.isError && checkouts() === 1 && sent.some((q) => q.path === "/me/order"));
+  await c.close();
+  mockFetch([...vpsCart(), ...history([], true)]);
+  unsent(20);
+  c = await client(billed);
+  r = await c.call("vps_order", { ...order, ...reason });
+  assert("an unsent claim 20 min old still refuses when /me/order cannot be read", r.isError && checkouts() === 0);
+  await c.close();
+  mockFetch([]);
+  unsent(20);
+  assert("the claim layer alone never passes an unsent twin, even with an override", (claimOrder(ACCOUNT, CART, [vpsLine], 24, "a second node on purpose") ?? "").includes("DUPLICATE GUARD"));
 }
 
 done("order-guard");
