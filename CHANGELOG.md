@@ -2,6 +2,14 @@
 
 All notable changes to ovh-mcp. Format follows Keep a Changelog.
 
+## [Unreleased]
+
+### Added
+- A duplicate-order and stock guard on every cart checkout, in `vps_order` and in a raw `POST /order/cart/{id}/checkout` through `ovh_request`. Before, a retried or repeated checkout could buy the same server twice, and a cart for an out-of-stock datacenter went straight to checkout. Now the checkout is refused, with nothing ordered, when the cart was already checked out by this server, when an order for the same plan in the same datacenter (and the same configuration where both list it) was placed within `OVH_MCP_DUPLICATE_WINDOW_HOURS` (default 24), or when OVHcloud reports the plan unavailable there. VPS stock comes from `/vps/order/rule/datacenter`, dedicated servers such as KS-5 from `/dedicated/server/datacenter/availabilities`, matched to the memory and storage options in the cart. If the order history or the stock cannot be read, the checkout is refused. An intended repeat passes `duplicate_override_reason` with at least 10 characters.
+
+### Changed
+- The tool-list token budget in `test/token-budget.ts` rose by about 300 characters for the new `duplicate_override_reason` argument.
+
 ## [0.2.1] - 2026-11-30
 
 ### Fixed
