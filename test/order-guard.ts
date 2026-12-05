@@ -1,14 +1,14 @@
 // Duplicate-order and stock guard. No network: every refusal is proven by the checkout POST that never left.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { hostname, uptime } from "node:os";
+import { hostname, tmpdir, uptime } from "node:os";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { registerAllTools } from "../src/tools/register.js";
-import { claimOrder, resetOrderGuard, sameOrder, steal, type OrderShape } from "../src/order-guard.js";
+import { claimOrder, ownerToken, resetOrderGuard, sameOrder, startOf, steal, type OrderShape } from "../src/order-guard.js";
 
 const ACCOUNT = "ovh-eu:ab12345-ovh";
 import type { OvhConfig } from "../src/config.js";
@@ -748,13 +748,19 @@ for (const [tool, args] of [["vps_order", order], ["ovh_request", { method: "POS
   const LOCK = `${ACCOUNT_STORE()}.lock`;
   const BOOT = Math.round((Date.now() - uptime() * 1000) / 60e3);
   const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"]);
-  await new Promise((done) => setTimeout(done, 300));
-  const realStart = Date.parse(spawnSync("ps", ["-o", "lstart=", "-p", String(sleeper.pid)], { encoding: "utf8" }).stdout.trim());
+  let realStart: number | undefined;
+  for (let i = 0; i < 30 && realStart === undefined; i++) {
+    await new Promise((done) => setTimeout(done, 100)); // BESTPRACTICE_OK polls until the new process's start time is readable
+    realStart = startOf(sleeper.pid!);
+  }
+  assert("the restart test's owner process has a readable start time", realStart !== undefined);
   mockFetch([]);
-  writeFileSync(LOCK, JSON.stringify({ pid: sleeper.pid, host: hostname(), boot: BOOT, started: realStart - HOUR, id: "killed-owner" }));
+  writeFileSync(LOCK, JSON.stringify({ pid: sleeper.pid, host: hostname(), boot: BOOT, started: realStart! - HOUR, id: "killed-owner" }));
   assert("a container restart that reused the owner's pid (same boot, other start time) is taken over", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
   mockFetch([]);
   writeFileSync(LOCK, JSON.stringify({ pid: sleeper.pid, host: hostname(), boot: BOOT, started: realStart, id: "live-owner" }));
+  // Older than 10 minutes, so only the matching start time can keep it.
+  utimesSync(LOCK, new Date(Date.now() - 11 * 60e3), new Date(Date.now() - 11 * 60e3));
   const held = claimOrder(ACCOUNT, CART, [vpsLine], 24) ?? "";
   assert("a live owner whose start time matches is kept", existsSync(LOCK) && readFileSync(LOCK, "utf8").includes("live-owner"));
   assert("a held lock's refusal names the lock file and how to clear it, not a retry", held.includes(LOCK) && /no ovh-mcp process is running/i.test(held) && !/retry in a minute/i.test(held));
@@ -789,6 +795,39 @@ for (const [tool, args] of [["vps_order", order], ["ovh_request", { method: "POS
   r = await c.call("vps_order", { ...order, ...reason });
   assert("an override passes an old unsent claim when /me/order shows the matching order went through", !r.isError && checkouts() === 1);
   await c.close();
+}
+
+// The start time. One source on both sides, any locale, and read once per lock seen.
+{
+  const own = JSON.parse(ownerToken()) as { started?: number };
+  assert("the lock token's start time comes from the same reader the takeover uses", own.started === startOf(process.pid));
+  const de = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `const { startOf } = await import("./src/order-guard.ts"); process.stdout.write(String(startOf(process.pid)));`], { encoding: "utf8", env: { ...process.env, LC_ALL: "de_DE.UTF-8", LANG: "de_DE.UTF-8" } });
+  assert(`the start time reads under a German locale (${de.stdout.trim()})`, Number.isFinite(Number(de.stdout.trim())) && Number(de.stdout.trim()) > 0);
+  if (process.platform !== "linux") {
+    // A fake ps on PATH counts its calls and records the locale and zone it is run with.
+    const bin = mkdtempSync(join(tmpdir(), "fake-ps-"));
+    const log = join(bin, "calls");
+    const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"]);
+    let began: number | undefined;
+    for (let i = 0; i < 30 && began === undefined; i++) {
+      await new Promise((done) => setTimeout(done, 100)); // BESTPRACTICE_OK polls until ps can see the new process
+      began = startOf(sleeper.pid!);
+    }
+    assert("the waiting test's owner process has a readable start time", began !== undefined);
+    const out = new Date(began!).toUTCString().replace(/^(\w+), (\d+) (\w+) (\d+) ([\d:]+) GMT$/, "$1 $3 $2 $5 $4");
+    writeFileSync(join(bin, "ps"), `#!/bin/sh\necho "$LC_ALL $TZ" >> "${log}"\necho "${out}"\n`, { mode: 0o755 });
+    const keepPath = process.env.PATH;
+    process.env.PATH = `${bin}:${keepPath}`;
+    mockFetch([]);
+    writeFileSync(`${ACCOUNT_STORE()}.lock`, JSON.stringify({ pid: sleeper.pid, host: hostname(), boot: Math.round((Date.now() - uptime() * 1000) / 60e3), started: began, id: "waited-on" }));
+    writeFileSync(log, "");
+    const r = claimOrder(ACCOUNT, CART, [vpsLine], 24);
+    const calls = readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
+    process.env.PATH = keepPath;
+    sleeper.kill();
+    assert(`a 5 s wait on one live lock runs ps once, not every 20 ms (${calls.length} calls)`, typeof r === "string" && calls.length === 1);
+    assert("ps runs with LC_ALL=C and TZ=UTC", calls.every((l) => l === "C UTC"));
+  }
 }
 
 done("order-guard");

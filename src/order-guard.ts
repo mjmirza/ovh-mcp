@@ -200,7 +200,7 @@ const alive = (pid: number) => {
 const bootMinute = () => Math.round((Date.now() - os.uptime() * 1000) / 60e3);
 
 /** When a process started, in ms. Linux reads /proc, macOS asks ps. Undefined when it cannot be read. */
-function startOf(pid: number): number | undefined {
+export function startOf(pid: number): number | undefined {
   try {
     if (process.platform === "linux") {
       const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -210,7 +210,9 @@ function startOf(pid: number): number | undefined {
       const at = btime * 1000 + ticks * 10;
       return Number.isFinite(at) ? at : undefined;
     }
-    const at = Date.parse(spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 }).stdout.trim());
+    // lstart is locale-dependent and has no zone, so ps runs in the C locale and UTC.
+    const out = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, env: { ...process.env, LC_ALL: "C", LANG: "C", TZ: "UTC" } }).stdout.trim();
+    const at = out ? Date.parse(`${out} GMT`) : Number.NaN;
     return Number.isFinite(at) ? at : undefined;
   } catch {
     return undefined;
@@ -224,7 +226,7 @@ const START_TOLERANCE_MS = 3000;
  * A local lock is abandoned when its pid is ours, its pid is dead, it predates the last boot, or the pid now
  * belongs to a process that started at another time. Unknown start times wait 10 minutes, like another host.
  */
-function stealable(raw: string, mtime: number): boolean {
+function stealable(raw: string, mtime: number, startCache: Map<string, number | undefined> = new Map()): boolean {
   let owner: Json | undefined;
   try {
     owner = JSON.parse(raw) as Json;
@@ -235,9 +237,18 @@ function stealable(raw: string, mtime: number): boolean {
   if (!owner || !isId(owner.pid) || !text(owner.host) || owner.host !== os.hostname()) return age > FOREIGN_LOCK_STALE_MS;
   if (owner.pid === process.pid || !alive(owner.pid)) return true;
   if (typeof owner.boot === "number" && Math.abs(owner.boot - bootMinute()) > 2) return true;
-  const started = typeof owner.started === "number" ? startOf(owner.pid) : undefined;
+  if (typeof owner.started === "number" && !startCache.has(raw)) startCache.set(raw, startOf(owner.pid));
+  const started = startCache.get(raw);
   if (started === undefined) return age > FOREIGN_LOCK_STALE_MS;
   return Math.abs(started - owner.started) > START_TOLERANCE_MS;
+}
+
+let ownStart: number | undefined | null = null;
+
+/** The token this process writes into the lock. Its start time comes from startOf, the reader a takeover uses. */
+export function ownerToken(): string {
+  if (ownStart === null) ownStart = startOf(process.pid);
+  return JSON.stringify({ pid: process.pid, host: os.hostname(), boot: bootMinute(), ...(ownStart === undefined ? {} : { started: ownStart }), id: randomBytes(8).toString("hex") });
 }
 
 /**
@@ -246,8 +257,10 @@ function stealable(raw: string, mtime: number): boolean {
  */
 function locked<T>(fn: (owned: () => void) => T): T {
   fs.mkdirSync(path.dirname(lockFile()), { recursive: true, mode: 0o700 });
-  const token = JSON.stringify({ pid: process.pid, host: os.hostname(), boot: bootMinute(), started: Math.round(Date.now() - process.uptime() * 1000), id: randomBytes(8).toString("hex") });
+  const token = ownerToken();
   const deadline = Date.now() + LOCK_WAIT_MS;
+  // One start-time read per lock token seen, not one per 20 ms wait.
+  const startCache = new Map<string, number | undefined>();
   for (;;) {
     try {
       fs.writeFileSync(lockFile(), token, { flag: "wx", mode: 0o600 });
@@ -256,7 +269,7 @@ function locked<T>(fn: (owned: () => void) => T): T {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
       const seen = lockToken();
       const mtime = fs.statSync(lockFile(), { throwIfNoEntry: false })?.mtimeMs;
-      if (seen !== undefined && mtime !== undefined && stealable(seen, mtime)) steal(seen);
+      if (seen !== undefined && mtime !== undefined && stealable(seen, mtime, startCache)) steal(seen);
       else if (Date.now() > deadline) throw new StoreLocked();
       else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
