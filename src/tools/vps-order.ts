@@ -5,7 +5,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { OvhConfig } from "../config.js";
 import { ovhRequest } from "../http.js";
 import { seg } from "../security.js";
-import { checkOrder, releaseCart, reserveCart } from "../order-guard.js";
+import { checkOrder, markSent, releaseCart, reserveCart } from "../order-guard.js";
 import { BILLED_OFF_MSG, HUMAN_DECLINED, READ_ONLY_MSG, askHuman, fail, guard, overrideArg, subsidiary, subsidiaryArg, text } from "./common.js";
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -235,6 +235,7 @@ export function registerVpsOrderTools(server: McpServer, cfg: OvhConfig): void {
           releaseCart(a.cart_id, err);
           throw err;
         });
+        markSent(a.cart_id);
         return text({
           orderId: order.orderId,
           url: order.url,

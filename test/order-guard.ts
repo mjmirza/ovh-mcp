@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { hostname } from "node:os";
+import { hostname, uptime } from "node:os";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -35,10 +35,11 @@ const gen = (): OrderShape => {
   for (const l of LABELS) if (rnd(2)) config[l] = pick(VALUES);
   const options = HW.filter(() => rnd(3) === 0).map((h) => `${h}-${planCode.toLowerCase()}`);
   if (rnd(2)) options.push("option-linux");
+  if (rnd(3) === 0) options.push(`vrack-bandwidth-${pick(["1000", "2000"])}-${planCode.toLowerCase()}`);
   return { planCode, config, options };
 };
 // Hardware options are the plan-specific ones, for example ram-64g-ecc-2400-24sk50-v1.
-const hw = (o: OrderShape) => new Set((o.options ?? []).map((x) => x.toLowerCase()).filter((x) => x.endsWith(`-${o.planCode.toLowerCase()}`)));
+const hw = (o: OrderShape) => new Set((o.options ?? []).map((x) => x.toLowerCase()).filter((x) => x.endsWith(`-${o.planCode.toLowerCase()}`) && !x.startsWith("vrack-")));
 const sub = (x: Set<string>, y: Set<string>) => [...x].every((v) => y.has(v));
 const hwOk = (a: OrderShape, b: OrderShape) => sub(hw(a), hw(b)) || sub(hw(b), hw(a));
 // An empty value is unknown, like a missing label, so it never separates two orders.
@@ -83,6 +84,10 @@ function history(past: Past[], fail = false): Route[] {
   return [
     on("GET", "/me", { nichandle: "ab12345-ovh" }),
     on("GET", "/me/order", (r) => (fail ? { status: 500, body: { message: "boom" } } : past.filter((o) => Date.now() - o.hoursAgo * HOUR >= fromOf(r.url)).map((o) => o.id))),
+    on("GET", /^\/me\/order\/\d+$/, (r) => {
+      const o = past.find((x) => r.path === `/me/order/${x.id}`);
+      return { orderId: Number(r.path.split("/")[3]), date: new Date(Date.now() - (o?.hoursAgo ?? 0) * HOUR).toISOString() };
+    }),
     on("GET", /^\/me\/order\/\d+\/details$/, [1, 2]),
     on("GET", /^\/me\/order\/\d+\/details\/\d+$/, (r) => ({ domain: `srv-${r.path.split("/")[3]}` })),
     on("GET", /^\/me\/order\/\d+\/details\/2\/extension$/, { status: 404, body: { message: "not found" } }),
@@ -472,19 +477,20 @@ const vpsLine = { planCode: "vps-2025-model1", config: { vps_datacenter: "DE", v
   const kept = JSON.parse(readFileSync(ACCOUNT_STORE(), "utf8")).entries.length;
   assert(`8 parallel writers all claim and all 8 reservations are kept (${outs.filter((o) => o === "claimed").length} claimed, ${kept} kept)`, outs.every((o) => o === "claimed") && kept === 8);
   const LOCK = `${ACCOUNT_STORE()}.lock`;
-  const lockOf = (pid: number, host = hostname()) => JSON.stringify({ pid, host, id: `t${pid}` });
+  const BOOT = Math.round((Date.now() - uptime() * 1000) / 60e3);
+  const lockOf = (pid: number, host = hostname(), boot = BOOT) => JSON.stringify({ pid, host, boot, id: `t${pid}` });
   const aged = (ms: number) => utimesSync(LOCK, new Date(Date.now() - ms), new Date(Date.now() - ms));
   const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
   mockFetch([]);
   writeFileSync(LOCK, lockOf(Number(dead.stdout)));
   assert("a lock whose owner process is dead is recovered at once", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
   mockFetch([]);
-  writeFileSync(LOCK, lockOf(process.pid));
+  writeFileSync(LOCK, lockOf(1));
   aged(60e3);
   let t = Date.now();
   let r = claimOrder(ACCOUNT, CART, [vpsLine], 24);
   const live = existsSync(LOCK) ? readFileSync(LOCK, "utf8") : "";
-  assert("a live owner past the stale age is never stolen, the claim waits and refuses", typeof r === "string" && r.includes("Nothing was ordered") && Date.now() - t >= 4000 && live === lockOf(process.pid));
+  assert("a live owner past the stale age is never stolen, the claim waits and refuses", typeof r === "string" && r.includes("Nothing was ordered") && Date.now() - t >= 4000 && live === lockOf(1));
   mockFetch([]);
   writeFileSync(LOCK, lockOf(process.pid, "other-host"));
   aged(60e3);
@@ -593,6 +599,7 @@ for (const [label, fail] of [["a 503", { status: 503, body: { message: "down" } 
   mockFetch([
     on("GET", "/me", { nichandle: "ab12345-ovh" }),
     on("GET", "/me/order", [9]),
+    on("GET", "/me/order/9", () => ({ orderId: 9, date: new Date(Date.now() - HOUR).toISOString() })),
     on("GET", "/me/order/9/details", [1, 2, 3, 4, 5]),
     on("GET", /^\/me\/order\/9\/details\/\d$/, (q) => ({ domain: lines[Number(q.path.split("/").pop())]![0] })),
     on("GET", /^\/me\/order\/9\/details\/\d\/extension$/, (q) => {
@@ -605,6 +612,103 @@ for (const [label, fail] of [["a 503", { status: 503, body: { message: "down" } 
   const r = await c.call("ovh_request", { method: "POST", path: `/order/cart/${KS}/checkout`, body: {}, confirm: true });
   assert("a past 32 GB gra server does not borrow the fra server's 64 GB to block a new 64 GB gra", !r.isError && checkouts() === 1);
   await c.close();
+}
+
+// Final round. Busy accounts, the override and in-flight claims, reused pids, clock steps, POST outcomes.
+{
+  const many = (n: number, hoursAgo = 1): Past[] => Array.from({ length: n }, (_, i) => ({ id: 1000 + i, hoursAgo, plan: "other-plan", configs: [] }));
+  mockFetch([...vpsCart(), ...history(many(30))]);
+  let c = await client(billed);
+  assert("30 unrelated orders in the window no longer block a checkout", !(await c.call("vps_order", order)).isError && checkouts() === 1);
+  await c.close();
+  mockFetch([...vpsCart(), ...history(many(120))]);
+  c = await client(billed);
+  const r = await c.call("vps_order", order);
+  assert("past the read limit the refusal says how to narrow the window", r.isError && r.text.includes("OVH_MCP_DUPLICATE_WINDOW_HOURS") && checkouts() === 0);
+  await c.close();
+  // A list that ignores date.from: reading newest first stops at the first order older than the window.
+  mockFetch([...vpsCart(), on("GET", "/me/order", [5, 6]), ...history([{ ...vpsPast(100), id: 5 }, { id: 6, hoursAgo: 1, plan: "other-plan", configs: [] }])]);
+  c = await client(billed);
+  assert("an order older than the window is not read even if the list returns it", !(await c.call("vps_order", order)).isError && checkouts() === 1);
+  await c.close();
+}
+{
+  const reason = { duplicate_override_reason: "a second node on purpose, for the test" };
+  mockFetch([...vpsCart(), ...history([])]);
+  writeEntries([{ account: ACCOUNT, cartId: "inflight", created: Date.now(), expires: Date.now() + 700 * HOUR, lines: [vpsLine] }]);
+  let c = await client(billed);
+  const r = await c.call("vps_order", { ...order, ...reason });
+  assert("the override never passes a claim whose checkout may still be in flight", r.isError && r.text.includes("DUPLICATE GUARD") && checkouts() === 0);
+  await c.close();
+  mockFetch([...vpsCart(), ...history([])]);
+  writeEntries([{ account: ACCOUNT, cartId: "inflight", created: Date.now(), expires: Date.now() + 700 * HOUR, lines: [vpsLine] }]);
+  let asked = 0;
+  const call = await asking(billed, () => asked++);
+  const early = await call("vps_order", { ...order, ...reason });
+  assert("the in-flight refusal comes before the person is asked", early.isError && asked === 0 && checkouts() === 0);
+  mockFetch([...vpsCart(), ...history([])]);
+  writeEntries([{ account: ACCOUNT, cartId: "done", created: Date.now(), expires: Date.now() + 700 * HOUR, lines: [vpsLine], sent: true }]);
+  c = await client(billed);
+  assert("the override passes a claim whose checkout OVHcloud accepted", !(await c.call("vps_order", { ...order, ...reason })).isError && checkouts() === 1);
+  assert("a successful checkout marks its claim as sent", JSON.parse(readFileSync(ACCOUNT_STORE(), "utf8")).entries.some((e: { cartId: string; sent?: boolean }) => e.cartId === CART && e.sent === true));
+  await c.close();
+}
+{
+  const LOCK = `${ACCOUNT_STORE()}.lock`;
+  const BOOT = Math.round((Date.now() - uptime() * 1000) / 60e3);
+  mockFetch([]);
+  writeFileSync(LOCK, JSON.stringify({ pid: process.pid, host: hostname(), boot: BOOT, id: "an-earlier-life" }));
+  assert("a lock with this process's pid but another token is stale (pid reused after a restart)", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
+  mockFetch([]);
+  writeFileSync(LOCK, JSON.stringify({ pid: 1, host: hostname(), boot: BOOT - 600, id: "before-reboot" }));
+  assert("a lock from before the last boot is stale even if its pid is alive now", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
+  mockFetch([]);
+  writeFileSync(LOCK, JSON.stringify({ pid: 1, host: hostname(), boot: BOOT, id: "stuck" }));
+  utimesSync(LOCK, new Date(Date.now() - 3 * 60e3), new Date(Date.now() - 3 * 60e3));
+  assert("a local lock held 3 minutes is stale, the critical section takes milliseconds", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
+}
+{
+  mockFetch([]);
+  const later = Date.now() + 2 * HOUR;
+  writeEntries([{ account: ACCOUNT, cartId: "future", created: later, expires: later + 700 * HOUR, lines: [vpsLine] }]);
+  const r = claimOrder(ACCOUNT, CART, [vpsLine], 24) ?? "";
+  assert("an entry dated after now (the clock stepped back) still counts, aged 0h", r.includes("DUPLICATE GUARD") && r.includes("future") && r.includes("0h ago"));
+  mockFetch([]);
+  writeEntries([{ account: ACCOUNT, cartId: "future", created: later, expires: later + 700 * HOUR, lines: [vpsLine] }]);
+  claimOrder(ACCOUNT, CART, [{ ...vpsLine, planCode: "other-plan" }], 24);
+  const kept = JSON.parse(readFileSync(ACCOUNT_STORE(), "utf8")).entries.find((e: { cartId: string }) => e.cartId === "future");
+  assert("a future-dated entry is rewritten with its times capped at now", !!kept && kept.created <= Date.now() && kept.expires <= Date.now() + 720 * HOUR);
+  mockFetch([]);
+  writeEntries([{ account: ACCOUNT, cartId: "x", created: Date.now(), expires: Date.now() + HOUR, lines: [vpsLine] }, { account: ACCOUNT, cartId: "broken", created: Date.now(), lines: [vpsLine] }]);
+  const b = claimOrder(ACCOUNT, CART, [vpsLine], 24) ?? "";
+  assert("a malformed entry is named, and the advice does not promise a retry", b.includes("Nothing was ordered") && b.includes("broken") && !/retry in a minute/i.test(b) && !/delete/i.test(b));
+}
+for (const [tool, args] of [["vps_order", order], ["ovh_request", { method: "POST", path: `/order/cart/${CART}/checkout`, body: {}, confirm: true }]] as const) {
+  for (const [label, reply, kept] of [["a 400", { status: 400, body: { message: "bad" } }, false], ["a 503", { status: 503, body: { message: "down" } }, true], ["a network error", "throw", true]] as const) {
+    mockFetch([on("POST", `/order/cart/${CART}/checkout`, () => { if (reply === "throw") throw new TypeError("fetch failed"); return reply; }), ...vpsCart(), ...history([])]);
+    const c = await client(billed); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+    const r = await c.call(tool, args as Record<string, unknown>); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+    assert(`${tool}: ${label} on the checkout POST ${kept ? "keeps" : "frees"} the claim`, r.isError && storeHas(CART) === kept);
+    await c.close(); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+  }
+}
+
+// Live catalog check (eco, DE): vRack addons also end in -<plan>, so they are not hardware.
+{
+  const raw = { method: "POST", path: `/order/cart/${KS}/checkout`, body: {}, confirm: true };
+  mockFetch([
+    on("GET", `/order/cart/${KS}`, { cartId: KS, items: [1, 2, 3, 4] }),
+    on("GET", `/order/cart/${KS}/item/4`, { itemId: 4, productId: "eco", parentItemId: 1, settings: { planCode: "vrack-bandwidth-1000-upto-2000-24sk50-v1" }, configurations: [] }),
+    ...ksCart("72H"),
+    ...history([]),
+  ]);
+  const c = await client(billed);
+  assert("a vRack addon ending in the plan code does not break the hardware match", !(await c.call("ovh_request", raw)).isError && checkouts() === 1);
+  await c.close();
+  assert(
+    "a different vRack option alone does not make two servers different orders",
+    sameOrder({ planCode: "24sk50-v1", config: {}, options: ["ram-64g-ecc-2400-24sk50-v1", "vrack-bandwidth-1000-upto-2000-24sk50-v1"] }, { planCode: "24sk50-v1", config: {}, options: ["ram-64g-ecc-2400-24sk50-v1", "vrack-bandwidth-2000-upto-4000-24sk50-v1"] }),
+  );
 }
 
 done("order-guard");

@@ -28,9 +28,12 @@ interface CartLine extends OrderShape {
 const NOTHING = "Nothing was ordered.";
 const HOUR = 3600e3;
 const MAX_WINDOW_HOURS = 720;
-const MAX_RECENT_ORDERS = 25;
+// The most orders a check reads, newest first. More in the window refuses with a way to narrow it.
+const MAX_ORDERS_READ = 100;
 // A lock is taken over only when its owner is dead here, or it comes from another host and is this old.
 const FOREIGN_LOCK_STALE_MS = 10 * 60e3;
+// The critical section is synchronous and takes milliseconds, so a local lock this old is abandoned.
+const LOCAL_LOCK_STALE_MS = 2 * 60e3;
 const LOCK_WAIT_MS = 5000;
 const VPS_PRODUCTS = new Set(["vps"]);
 const DEDICATED_PRODUCTS = new Set(["eco", "baremetalservers", "dedicated"]);
@@ -53,8 +56,11 @@ const need = (ok: boolean, what: string) => {
   if (!ok) throw new BadData(what);
 };
 
+// In the live eco catalog only vRack shares the -<plan> suffix with hardware. Unknown families stay hardware.
+const NOT_HARDWARE = /^(vrack|bandwidth|traffic)-/;
+
 /** The plan-specific options that carry the hardware, for example ram-64g-ecc-2400-24sk50-v1. */
-const hardware = (o: OrderShape) => new Set((o.options ?? []).map(norm).filter((x) => x.endsWith(`-${norm(o.planCode)}`)));
+const hardware = (o: OrderShape) => new Set((o.options ?? []).map(norm).filter((x) => x.endsWith(`-${norm(o.planCode)}`) && !NOT_HARDWARE.test(x)));
 const within = (x: Set<string>, y: Set<string>) => [...x].every((v) => y.has(v));
 
 /**
@@ -97,6 +103,8 @@ interface Entry {
   created: number;
   expires: number;
   lines: OrderShape[];
+  /** OVHcloud accepted the checkout, so the order is real rather than possibly in flight. */
+  sent?: boolean;
 }
 
 const storeFile = () => path.join(homeDir(), "order-reservations.json");
@@ -105,11 +113,13 @@ const lockFile = () => `${storeFile()}.lock`;
 const isShape = (l: Json) => text(l?.planCode) && l.config && typeof l.config === "object" && Object.values(l.config).every((v) => typeof v === "string") && (l.options === undefined || (Array.isArray(l.options) && l.options.every((o: unknown) => typeof o === "string")));
 
 /** Every entry is checked. One bad entry refuses rather than silently dropping or keeping a claim. */
-function validEntry(e: Json, now: number): boolean {
-  const slack = 60e3;
+function validEntry(e: Json): boolean {
   const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
-  return text(e?.account) && text(e.cartId) && ok(e.created) && ok(e.expires) && e.created <= now + slack && e.expires > e.created && e.expires - e.created <= MAX_WINDOW_HOURS * HOUR + slack && Array.isArray(e.lines) && e.lines.length > 0 && e.lines.every(isShape);
+  return text(e?.account) && text(e.cartId) && ok(e.created) && ok(e.expires) && e.expires > e.created && e.expires - e.created <= MAX_WINDOW_HOURS * HOUR + 60e3 && (e.sent === undefined || typeof e.sent === "boolean") && Array.isArray(e.lines) && e.lines.length > 0 && e.lines.every(isShape);
 }
+
+/** A damaged reservation file. Retrying does not help until the named entry is repaired. */
+class BadStore extends BadData {}
 
 function readStore(): Entry[] {
   let raw: string;
@@ -119,10 +129,18 @@ function readStore(): Entry[] {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw err;
   }
-  const data = JSON.parse(raw) as { version?: number; entries?: Json[] };
+  let data: { version?: number; entries?: Json[] };
+  try {
+    data = JSON.parse(raw) as { version?: number; entries?: Json[] };
+  } catch {
+    throw new BadStore("the file is not valid JSON");
+  }
+  if (data?.version !== 1 || !Array.isArray(data.entries)) throw new BadStore("the file has no version 1 entry list");
+  const bad = data.entries.findIndex((e) => !validEntry(e));
+  if (bad >= 0) throw new BadStore(`entry ${bad + 1} (cart ${oneLine(String(data.entries[bad]?.cartId ?? "unknown"), 60)}) is malformed`);
   const now = Date.now();
-  need(data?.version === 1 && Array.isArray(data.entries) && data.entries.every((e) => validEntry(e, now)), "reservation store");
-  return (data.entries as Entry[]).filter((e) => e.expires > now);
+  // A clock stepped back must not void the store. Times after now count as now.
+  return (data.entries as Entry[]).map((e) => ({ ...e, created: Math.min(e.created, now), expires: Math.min(e.expires, now + MAX_WINDOW_HOURS * HOUR) })).filter((e) => e.expires > now);
 }
 
 function writeStore(entries: Entry[]): void {
@@ -174,7 +192,13 @@ const alive = (pid: number) => {
   }
 };
 
-/** Age alone never frees a live local owner. Only a dead pid here, or an old lock from another host. */
+// Boot time in minutes, so a lock from before a reboot is never mistaken for a live owner with a reused pid.
+const bootMinute = () => Math.round((Date.now() - os.uptime() * 1000) / 60e3);
+
+/**
+ * A local lock is abandoned when its pid is ours (our sections are synchronous), its pid is dead, it predates
+ * the last boot, or it is older than the critical section could ever take. Another host's after 10 minutes.
+ */
 function stealable(raw: string, mtime: number): boolean {
   let owner: Json | undefined;
   try {
@@ -182,8 +206,11 @@ function stealable(raw: string, mtime: number): boolean {
   } catch {
     owner = undefined;
   }
-  if (owner && isId(owner.pid) && text(owner.host) && owner.host === os.hostname()) return !alive(owner.pid);
-  return Date.now() - mtime > FOREIGN_LOCK_STALE_MS;
+  const age = Date.now() - mtime;
+  if (!owner || !isId(owner.pid) || !text(owner.host) || owner.host !== os.hostname()) return age > FOREIGN_LOCK_STALE_MS;
+  if (owner.pid === process.pid || !alive(owner.pid)) return true;
+  if (typeof owner.boot === "number" && Math.abs(owner.boot - bootMinute()) > 2) return true;
+  return age > LOCAL_LOCK_STALE_MS;
 }
 
 /**
@@ -192,7 +219,7 @@ function stealable(raw: string, mtime: number): boolean {
  */
 function locked<T>(fn: (owned: () => void) => T): T {
   fs.mkdirSync(path.dirname(lockFile()), { recursive: true, mode: 0o700 });
-  const token = JSON.stringify({ pid: process.pid, host: os.hostname(), id: randomBytes(8).toString("hex") });
+  const token = JSON.stringify({ pid: process.pid, host: os.hostname(), boot: bootMinute(), id: randomBytes(8).toString("hex") });
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
@@ -217,15 +244,20 @@ function locked<T>(fn: (owned: () => void) => T): T {
   }
 }
 
-const storeTrouble = () => `Refused. The order reservations in ${storeFile()} could not be read or written, so a repeat purchase cannot be ruled out. ${NOTHING} A checkout may still be pending, so check billing kind orders (GET /me/order) before ordering again, then retry in a minute.`;
+const storeTrouble = (err: unknown) =>
+  err instanceof BadStore
+    ? `Refused. The order reservations in ${storeFile()} are damaged, ${err.message}, so a repeat purchase cannot be ruled out. ${NOTHING} A checkout may still be pending, so check billing kind orders (GET /me/order). This refusal repeats until that entry is repaired.`
+    : `Refused. The order reservations in ${storeFile()} could not be read or written, so a repeat purchase cannot be ruled out. ${NOTHING} A checkout may still be pending, so check billing kind orders (GET /me/order) before ordering again, then retry in a minute.`;
 const reusedCart = (cartId: string) => `DUPLICATE GUARD. Cart ${cartId} was already claimed for checkout from this account. The checkout may or may not have been sent. ${NOTHING} Check billing kind orders (GET /me/order) before building a new cart.`;
 
-function twinIn(entries: Entry[], account: string, cartId: string, lines: OrderShape[], windowHours: number): string | undefined {
+/** With an override, only a claim that may still be in flight blocks; one OVHcloud accepted does not. */
+function twinIn(entries: Entry[], account: string, cartId: string, lines: OrderShape[], windowHours: number, overridden: boolean): string | undefined {
   const now = Date.now();
-  const twin = entries.find((e) => e.account === account && e.cartId !== norm(cartId) && e.created >= now - windowHours * HOUR && e.lines.some((a) => lines.some((b) => sameOrder(a, b))));
+  const twin = entries.find((e) => e.account === account && e.cartId !== norm(cartId) && !(overridden && e.sent) && e.created >= now - windowHours * HOUR && e.lines.some((a) => lines.some((b) => sameOrder(a, b))));
   if (!twin) return undefined;
   const age = Math.max(0, Math.round((now - twin.created) / HOUR));
-  return `DUPLICATE GUARD. The same order was claimed for checkout in cart ${twin.cartId} ${age}h ago, within the ${windowHours}h window. ${NOTHING} If a second one is intended, pass duplicate_override_reason saying why.`;
+  const next = overridden ? "That checkout may still be in flight, so wait for it to finish, then check billing kind orders." : "If a second one is intended, pass duplicate_override_reason saying why.";
+  return `DUPLICATE GUARD. The same order was claimed for checkout in cart ${twin.cartId} ${age}h ago, within the ${windowHours}h window. ${NOTHING} ${next}`;
 }
 
 /**
@@ -238,15 +270,30 @@ export function claimOrder(account: string, cartId: string, lines: OrderShape[],
     return locked((owned) => {
       const entries = readStore();
       if (entries.some((e) => e.account === account && e.cartId === norm(cartId))) return reusedCart(cartId);
-      const twin = overrideReason ? undefined : twinIn(entries, account, cartId, lines, windowHours);
+      const twin = twinIn(entries, account, cartId, lines, windowHours, !!overrideReason);
       if (twin) return twin;
       const now = Date.now();
       owned();
       writeStore([...entries, { account, cartId: norm(cartId), created: now, expires: now + MAX_WINDOW_HOURS * HOUR, lines: lines.map(({ planCode, config, options }) => ({ planCode, config, options })) }]);
       return undefined;
     });
+  } catch (err) {
+    return storeTrouble(err);
+  }
+}
+
+/** Records that OVHcloud accepted the checkout. Failing to record it only keeps the safer in-flight state. */
+export function markSent(cartId: string): void {
+  const account = linesSeen.get(norm(cartId))?.account;
+  if (!account) return;
+  try {
+    locked((owned) => {
+      const entries = readStore().map((e) => (e.account === account && e.cartId === norm(cartId) ? { ...e, sent: true } : e));
+      owned();
+      writeStore(entries);
+    });
   } catch {
-    return storeTrouble();
+    /* the claim stays as possibly in flight, which blocks more, never less */
   }
 }
 
@@ -324,8 +371,24 @@ interface PastOrder extends OrderShape {
 async function recentOrders(cfg: OvhConfig, since: Date): Promise<PastOrder[]> {
   const ids = (await get(cfg, "/me/order", { "date.from": since.toISOString() })) as unknown;
   need(Array.isArray(ids) && ids.every(isId), "order list");
-  const list = ids as number[];
-  if (list.length > MAX_RECENT_ORDERS) throw new BadData(`there are ${list.length} orders in the window, more than the ${MAX_RECENT_ORDERS} this check reads`);
+  // Newest first, in batches, stopping at the first order older than the window.
+  const newest = [...(ids as number[])].sort((a, b) => b - a);
+  const list: number[] = [];
+  let done = false;
+  for (let i = 0; i < newest.length && !done; i += 10) {
+    const batch = newest.slice(i, i + 10);
+    const dates = await Promise.all(batch.map((id) => get(cfg, `/me/order/${seg(id)}`))); // BESTPRACTICE_OK each batch decides whether the next one is needed
+    for (const [k, order] of (dates as Json[]).entries()) {
+      const at = Date.parse(String(order?.date ?? ""));
+      need(Number.isFinite(at), "order date");
+      if (at < since.getTime()) {
+        done = true;
+        break;
+      }
+      if (list.length >= MAX_ORDERS_READ) throw new BadData(`there are more than ${MAX_ORDERS_READ} orders in the window, more than this check reads. Set OVH_MCP_DUPLICATE_WINDOW_HOURS lower`);
+      list.push(batch[k]!);
+    }
+  }
   const perOrder = await Promise.all(
     list.map(async (orderId) => {
       const details = (await get(cfg, `/me/order/${seg(orderId)}/details`)) as unknown;
@@ -404,8 +467,8 @@ export async function checkOrder(cfg: OvhConfig, o: OrderCheck): Promise<string 
   let entries: Entry[];
   try {
     entries = readStore();
-  } catch {
-    return storeTrouble();
+  } catch (err) {
+    return storeTrouble(err);
   }
   if (entries.some((e) => e.account === account && e.cartId === norm(o.cartId))) return reusedCart(o.cartId);
   let lines: CartLine[];
@@ -428,9 +491,9 @@ export async function checkOrder(cfg: OvhConfig, o: OrderCheck): Promise<string 
     if (problem) return `STOCK GUARD. ${oneLine(problem, 300)}. ${NOTHING} ${hint}`;
   }
 
-  if (o.overrideReason) return undefined;
-  const twin = twinIn(entries, account, o.cartId, lines, o.windowHours);
+  const twin = twinIn(entries, account, o.cartId, lines, o.windowHours, !!o.overrideReason);
   if (twin) return twin;
+  if (o.overrideReason) return undefined;
   let past: PastOrder[];
   try {
     past = await recentOrders(cfg, new Date(Date.now() - o.windowHours * HOUR));

@@ -7,7 +7,7 @@ import { ovhRequestFull } from "../http.js";
 import { isWrite, normalizeMethod, normalizePath } from "../security.js";
 import { resultBlocks } from "../format.js";
 import { classifyCost, normalizeCostPath } from "../cost.js";
-import { checkOrder, releaseCart, reserveCart } from "../order-guard.js";
+import { checkOrder, markSent, releaseCart, reserveCart } from "../order-guard.js";
 import { HUMAN_DECLINED, askHuman, fail, guard, overrideArg, subsidiary, text } from "./common.js";
 
 export function registerGenericTools(server: McpServer, cfg: OvhConfig): void {
@@ -65,6 +65,7 @@ export function registerGenericTools(server: McpServer, cfg: OvhConfig): void {
           if (cartId) releaseCart(cartId, err);
           throw err;
         });
+        if (cartId) markSent(cartId);
         let data = first.data;
         let next = first.nextCursor;
         if (api === "v2" && method === "GET" && args.all_pages && Array.isArray(data)) {
