@@ -1,11 +1,15 @@
 // Duplicate-order and stock guard. No network: every refusal is proven by the checkout POST that never left.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { registerAllTools } from "../src/tools/register.js";
-import { sameOrder, type OrderShape } from "../src/order-guard.js";
+import { claimOrder, resetOrderGuard, sameOrder, steal, type OrderShape } from "../src/order-guard.js";
+
+const ACCOUNT = "ovh-eu:ab12345-ovh";
 import type { OvhConfig } from "../src/config.js";
 import { assert, cfgWith, client, done, mockFetch, on, sent, type Route } from "./helpers.js";
 
@@ -22,7 +26,7 @@ const rnd = (n: number) => {
 const pick = <T>(xs: T[]): T => xs[rnd(xs.length)]!;
 const PLANS = ["vps-2025-model1", "VPS-2025-MODEL1", "24sk50-v1", "24ska01"];
 const LABELS = ["vps_os", "dedicated_os", "region", "dedicated_datacenter"];
-const VALUES = ["Ubuntu 24.04", "none_64.en", "europe", "GRA", "gra", "fra"];
+const VALUES = ["Ubuntu 24.04", "none_64.en", "europe", "GRA", "gra", "fra", ""];
 const HW = ["ram-32g-ecc-2400", "ram-64g-ecc-2400", "softraid-2x4000sa"];
 const gen = (): OrderShape => {
   const planCode = pick(PLANS);
@@ -36,7 +40,8 @@ const gen = (): OrderShape => {
 const hw = (o: OrderShape) => new Set((o.options ?? []).map((x) => x.toLowerCase()).filter((x) => x.endsWith(`-${o.planCode.toLowerCase()}`)));
 const sub = (x: Set<string>, y: Set<string>) => [...x].every((v) => y.has(v));
 const hwOk = (a: OrderShape, b: OrderShape) => sub(hw(a), hw(b)) || sub(hw(b), hw(a));
-const differs = (a: OrderShape, b: OrderShape) => Object.keys(a.config).some((k) => k in b.config && a.config[k]!.toLowerCase() !== b.config[k]!.toLowerCase());
+// An empty value is unknown, like a missing label, so it never separates two orders.
+const differs = (a: OrderShape, b: OrderShape) => Object.keys(a.config).some((k) => k in b.config && a.config[k] !== "" && b.config[k] !== "" && a.config[k]!.toLowerCase() !== b.config[k]!.toLowerCase());
 const prop = (label: string, check: (a: OrderShape, b: OrderShape) => boolean) => {
   for (let i = 0; i < 500; i++) {
     const a = gen();
@@ -75,6 +80,7 @@ interface Past {
 /** /me/order honours date.from like OVHcloud does, and a detail without extension answers 404. */
 function history(past: Past[], fail = false): Route[] {
   return [
+    on("GET", "/me", { nichandle: "ab12345-ovh" }),
     on("GET", "/me/order", (r) => (fail ? { status: 500, body: { message: "boom" } } : past.filter((o) => Date.now() - o.hoursAgo * HOUR >= fromOf(r.url)).map((o) => o.id))),
     on("GET", /^\/me\/order\/\d+\/details$/, [1, 2]),
     on("GET", /^\/me\/order\/\d+\/details\/2\/extension$/, { status: 404, body: { message: "not found" } }),
@@ -126,7 +132,7 @@ const vpsPast = (hoursAgo: number, dc = "DE"): Past => ({ id: 900, hoursAgo, pla
   const r = await c.call("vps_order", order);
   assert("happy path: no recent order and in stock places the order once", !r.isError && checkouts() === 1);
   const again = await c.call("vps_order", order);
-  assert("the same cart twice is refused, nothing new ordered", again.isError && again.text.includes("already checked out") && again.text.includes("Nothing was ordered") && checkouts() === 1);
+  assert("the same cart twice is refused, nothing new ordered", again.isError && again.text.includes("claimed for checkout") && again.text.includes("may or may not") && again.text.includes("Nothing was ordered") && checkouts() === 1);
   await c.close();
 }
 
@@ -365,10 +371,171 @@ for (const status of ["out-of-stock", "", "somethingNew"]) {
 {
   const shape = JSON.stringify([{ planCode: "vps-2025-model1", config: { vps_datacenter: "DE", vps_os: "Ubuntu 24.04" }, options: [] }]);
   mockFetch([...vpsCart(), ...history([])]);
-  const other = spawnSync(process.execPath, ["--import", "tsx", "test/order-guard-other-process.ts", "d19d3db3-0643-4dfa-b188-d079a558b07b", shape], { encoding: "utf8", env: process.env });
+  const other = spawnSync(process.execPath, ["--import", "tsx", "test/order-guard-other-process.ts", ACCOUNT, "d19d3db3-0643-4dfa-b188-d079a558b07b", shape], { encoding: "utf8", env: process.env });
   const c = await client(billed);
   const r = await c.call("vps_order", order);
   assert("another process's checkout of the same order blocks this one", other.stdout === "claimed" && r.isError && r.text.includes("DUPLICATE GUARD") && checkouts() === 0);
+  await c.close();
+}
+
+// Round 2. The account, the lock, the store and the hardware.
+const ACCOUNT_STORE = () => join(process.env.OVH_MCP_HOME!, "order-reservations.json");
+const storeHas = (cart: string) => existsSync(ACCOUNT_STORE()) && readFileSync(ACCOUNT_STORE(), "utf8").includes(cart);
+const writeEntries = (entries: unknown[]) => writeFileSync(ACCOUNT_STORE(), JSON.stringify({ version: 1, entries }));
+const vpsLine = { planCode: "vps-2025-model1", config: { vps_datacenter: "DE", vps_os: "Ubuntu 24.04" }, options: ["option-linux"] };
+
+// The cart is claimed before the last price read, so a lock wait cannot hide a price change.
+{
+  let claimedAtLastRead = false;
+  let reads = 0;
+  mockFetch([
+    ...vpsCart().filter((_, i) => i !== 6),
+    on("GET", `/order/cart/${CART}/checkout`, () => ((claimedAtLastRead = storeHas(CART)), reads++, { prices: { withTax: { value: reads > 1 ? 999 : 27.95, currencyCode: "EUR" }, withoutTax: { value: 1 } } })),
+    ...history([]),
+  ]);
+  const c = await client(billed);
+  const r = await c.call("vps_order", order);
+  assert("the cart is claimed before the final price read", claimedAtLastRead);
+  assert("a price change at the final read is refused and frees the cart", r.isError && r.text.includes("999") && checkouts() === 0 && !storeHas(CART));
+  await c.close();
+}
+
+// Dedicated stock must match every hardware part the cart selected.
+{
+  const sys = (a: string, b: string): Route[] => [
+    on("GET", `/order/cart/${KS}`, { cartId: KS, items: [1, 2, 3, 4] }),
+    on("GET", `/order/cart/${KS}/item/4`, { itemId: 4, productId: "eco", parentItemId: 1, settings: { planCode: "sys-ssd-500-24sk50-v1" }, configurations: [] }),
+    on("GET", "/dedicated/server/datacenter/availabilities", [
+      { planCode: "24sk50-v1", memory: "ram-64g-ecc-2400", storage: "softraid-2x4000sa", systemStorage: "sys-ssd-500", gpu: null, datacenters: [{ datacenter: "gra", availability: a }] },
+      { planCode: "24sk50-v1", memory: "ram-64g-ecc-2400", storage: "softraid-2x4000sa", systemStorage: "sys-nvme-1000", datacenters: [{ datacenter: "gra", availability: b }] },
+    ]),
+  ];
+  const raw = { method: "POST", path: `/order/cart/${KS}/checkout`, body: {}, confirm: true };
+  mockFetch([...sys("unavailable", "72H"), ...ksCart("72H"), ...history([])]);
+  let c = await client(billed);
+  assert("the selected system disk unavailable is refused although another disk is in stock", (await c.call("ovh_request", raw)).isError && checkouts() === 0);
+  await c.close();
+  mockFetch([...sys("72H", "unavailable"), ...ksCart("72H"), ...history([])]);
+  c = await client(billed);
+  assert("the selected system disk in stock is allowed", !(await c.call("ovh_request", raw)).isError && checkouts() === 1);
+  await c.close();
+  mockFetch([on("GET", "/dedicated/server/datacenter/availabilities", [{ planCode: "24sk50-v1", memory: "ram-64g-ecc-2400", datacenters: [{ datacenter: "gra", availability: "1H-low" }] }]), ...ksCart("72H"), ...history([])]);
+  c = await client(billed);
+  assert("a stock row missing the selected storage does not count as in stock", (await c.call("ovh_request", raw)).isError && checkouts() === 0);
+  await c.close();
+  mockFetch([on("GET", "/dedicated/server/datacenter/availabilities", [{ planCode: "24sk50-v1", memory: "ram-64g-ecc-2400", storage: "softraid-2x4000sa", gpu: "gpu-a100", datacenters: [{ datacenter: "gra", availability: "1H-low" }] }]), ...ksCart("72H"), ...history([])]);
+  c = await client(billed);
+  assert("a stock row for a GPU the cart did not select does not count", (await c.call("ovh_request", raw)).isError && checkouts() === 0);
+  await c.close();
+}
+
+// A history value that is missing is unknown, so it cannot hide a duplicate.
+{
+  mockFetch([...ksCart("72H"), ...history([{ id: 8, hoursAgo: 1, plan: "24sk50-v1", configs: [{ label: "dedicated_datacenter" } as { label: string; value: string }] }])]);
+  const c = await client(billed);
+  const r = await c.call("ovh_request", { method: "POST", path: `/order/cart/${KS}/checkout`, body: {}, confirm: true });
+  assert("a past order whose datacenter has no value is still a duplicate", r.isError && r.text.includes("DUPLICATE GUARD") && checkouts() === 0);
+  await c.close();
+}
+
+// Reservations follow the OVHcloud account, not the key pair.
+{
+  const CART2 = "b19d3db3-0643-4dfa-b188-d079a558b07b";
+  const twin = vpsCart().map((r) => (req: Parameters<Route>[0]) => r({ ...req, path: req.path.replace(CART2, CART) }));
+  mockFetch([...twin, ...history([])]);
+  const first = await client(billed);
+  assert("first key pair orders", !(await first.call("vps_order", order)).isError && checkouts() === 1);
+  const second = await client(cfgWith({ OVH_MCP_ALLOW_BILLED: "1", OVH_MCP_SUBSIDIARY: "DE", OVH_CONSUMER_KEY: "ConsumerDDDDDDDDDDDDDDDDDDDDDDDDD" }));
+  const r = await second.call("vps_order", { ...order, cart_id: CART2 });
+  assert("a second key pair on the same account is refused for the same order", r.isError && r.text.includes("DUPLICATE GUARD") && checkouts() === 1);
+  await first.close();
+  await second.close();
+  mockFetch([on("GET", "/me", { status: 500, body: { message: "boom" } }), ...vpsCart(), ...history([])]);
+  const c = await client(billed);
+  const r2 = await c.call("vps_order", order);
+  assert("an unreadable account id refuses the checkout", r2.isError && r2.text.includes("Nothing was ordered") && checkouts() === 0);
+  await c.close();
+}
+
+// The lock. Parallel writers lose nothing, a crashed holder is recovered, a live one is waited on.
+{
+  mockFetch([]);
+  const runs = Array.from({ length: 8 }, (_, i) => new Promise<string>((done) => {
+    const p = spawn(process.execPath, ["--import", "tsx", "test/order-guard-other-process.ts", ACCOUNT, `e${i}9d3db3-0643-4dfa-b188-d079a558b07b`, JSON.stringify([{ planCode: `plan-${i}`, config: {} }])], { env: process.env });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.on("close", () => done(out));
+  }));
+  const outs = await Promise.all(runs);
+  const kept = JSON.parse(readFileSync(ACCOUNT_STORE(), "utf8")).entries.length;
+  assert(`8 parallel writers all claim and all 8 reservations are kept (${outs.filter((o) => o === "claimed").length} claimed, ${kept} kept)`, outs.every((o) => o === "claimed") && kept === 8);
+  mockFetch([]);
+  writeFileSync(`${ACCOUNT_STORE()}.lock`, "99999999 deadbeef");
+  utimesSync(`${ACCOUNT_STORE()}.lock`, new Date(Date.now() - 60e3), new Date(Date.now() - 60e3));
+  assert("a crashed holder's lock is recovered", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
+  mockFetch([]);
+  writeFileSync(`${ACCOUNT_STORE()}.lock`, "12345 live");
+  const t = Date.now();
+  const r = claimOrder(ACCOUNT, CART, [vpsLine], 24);
+  mockFetch([]);
+  writeFileSync(`${ACCOUNT_STORE()}.lock`, "222 fresh");
+  steal("111 stale");
+  assert("a steal that finds a newer token puts that lock back", existsSync(`${ACCOUNT_STORE()}.lock`) && readFileSync(`${ACCOUNT_STORE()}.lock`, "utf8") === "222 fresh");
+  if (!existsSync(`${ACCOUNT_STORE()}.lock`)) writeFileSync(`${ACCOUNT_STORE()}.lock`, "222 fresh");
+  steal("222 fresh");
+  assert("a steal that finds the stale token removes it", !existsSync(`${ACCOUNT_STORE()}.lock`));
+  writeFileSync(`${ACCOUNT_STORE()}.lock`, "12345 live");
+  assert("a live holder's lock is never taken, the claim refuses", typeof r === "string" && r.includes("Nothing was ordered") && Date.now() - t >= 4000 && readFileSync(`${ACCOUNT_STORE()}.lock`, "utf8") === "12345 live");
+}
+
+// The store. Every entry is checked, the current window decides, and the advice never drops a pending order.
+{
+  mockFetch([]);
+  const now = Date.now();
+  writeEntries([{ account: ACCOUNT, cartId: "x", created: now, lines: [vpsLine] }]);
+  const r = claimOrder(ACCOUNT, CART, [vpsLine], 24) ?? "";
+  assert("an entry without expiry refuses, it is not silently dropped", r.includes("Nothing was ordered"));
+  assert("store trouble advice says to check orders first and never to delete", r.includes("/me/order") && !/delete/i.test(r));
+  writeEntries([{ account: ACCOUNT, cartId: "x", created: now, expires: 1e100, lines: [vpsLine] }]);
+  assert("an entry that never expires refuses", (claimOrder(ACCOUNT, CART, [vpsLine], 24) ?? "").includes("Nothing was ordered"));
+  writeEntries([{ account: ACCOUNT, cartId: "old", created: now - 30 * HOUR, expires: now + 690 * HOUR, lines: [vpsLine] }]);
+  assert("a claim 30h old does not block a 24h window", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
+  mockFetch([]);
+  writeEntries([{ account: ACCOUNT, cartId: "old", created: now - 30 * HOUR, expires: now + 690 * HOUR, lines: [vpsLine] }]);
+  const w = claimOrder(ACCOUNT, CART, [vpsLine], 48) ?? "";
+  assert("the same claim blocks a 48h window and states its real age", w.includes("DUPLICATE GUARD") && w.includes("30h ago"));
+}
+
+// Tests always run in a fresh temporary home, and the reset refuses any other.
+{
+  const r = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `await import("./test/helpers.ts"); process.stdout.write(process.env.OVH_MCP_HOME ?? "")`], { encoding: "utf8", env: { ...process.env, OVH_MCP_HOME: "/var/inherited-home" } });
+  assert("an inherited OVH_MCP_HOME is replaced by a fresh temp dir", r.stdout.includes("ovh-mcp-test-") && !r.stdout.includes("inherited"));
+  const keep = process.env.OVH_MCP_HOME;
+  process.env.OVH_MCP_HOME = join(process.cwd(), "not-a-temp-home");
+  let threw = false;
+  try {
+    resetOrderGuard();
+  } catch {
+    threw = true;
+  }
+  process.env.OVH_MCP_HOME = keep;
+  assert("the reset refuses a home outside the temp dir", threw && !existsSync(join(process.cwd(), "not-a-temp-home")));
+}
+
+// Nullable configurations are valid, and a validated cart is never checked out.
+{
+  mockFetch([
+    on("GET", `/order/cart/${CART}/item/8`, { itemId: 8, productId: "vps", parentItemId: 7, settings: { planCode: "option-linux" }, configurations: null }),
+    ...vpsCart(),
+    ...history([]),
+  ]);
+  let c = await client(billed);
+  assert("configurations null on an option is accepted", !(await c.call("vps_order", order)).isError && checkouts() === 1);
+  await c.close();
+  mockFetch([on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote", items: [7, 8], readOnly: true }), ...vpsCart(), ...history([])]);
+  c = await client(billed);
+  const r = await c.call("vps_order", { ...order, duplicate_override_reason: "intended second order for a test" });
+  assert("a read-only, already validated cart is refused even with an override", r.isError && r.text.includes("already validated") && checkouts() === 0);
   await c.close();
 }
 

@@ -38,7 +38,7 @@ const RAW_ROUTE: Record<string, Record<string, unknown>> = {
 };
 // Refusals the tools are meant to give with these inputs. Anything else that errors fails the suite.
 // vps_order runs once per argument set on one cart, so every call after the first is a reused cart.
-const EXPECTED_ERRORS: Array<[string, RegExp]> = [["vps_order", /^DUPLICATE GUARD\. Cart \S+ was already checked out/]];
+const EXPECTED_ERRORS: Array<[string, RegExp]> = [["vps_order", /^DUPLICATE GUARD\. Cart \S+ was already claimed for checkout/]];
 
 function valueFor(name: string, s: Schema = {}): unknown {
   if (name === "confirm") return true;
@@ -91,6 +91,7 @@ const LIST_IDS: Array<[RegExp, unknown]> = [
   [/^\/order\/cart\/[^/]+$/, { cartId: CART, description: "ovh-mcp quote", items: [7] }],
   [/^\/order\/cart\/[^/]+\/item\/7$/, { itemId: 7, productId: "vps", settings: { planCode: "vps-2025-model1" }, configurations: [1] }],
   [/^\/order\/cart\/[^/]+\/item\/7\/configuration\/1$/, { id: 1, label: "vps_datacenter", value: "DE" }],
+  [/^\/me$/, { nichandle: "ab12345-ovh", ovhSubsidiary: "DE" }],
   [/^\/vps\/order\/rule\/datacenter$/, { datacenters: [{ datacenter: "DE", status: "available" }] }],
   [/^\/order\/cart\/[^/]+\/checkout$/, { prices: { withTax: { value: 1, currencyCode: "EUR" }, withoutTax: { value: 0.84, currencyCode: "EUR" }, tax: { value: 0.16 } } }],
   [/^\/$/, { apis: [] }], [/^\/[A-Za-z/]+\.json$/, { apis: [], models: {} }],

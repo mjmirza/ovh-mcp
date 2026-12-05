@@ -1,5 +1,4 @@
-// Plays a second ovh-mcp process for test/order-guard.ts: claims the cart in argv[2] for the order in argv[3].
+// Plays a second ovh-mcp process for test/order-guard.ts. argv is account, cart id, then the order as JSON.
 import { claimOrder } from "../src/order-guard.js";
-import { cfgWith } from "./helpers.js";
 
-process.stdout.write(claimOrder(cfgWith(), process.argv[2]!, JSON.parse(process.argv[3]!), 24) ?? "claimed");
+process.stdout.write(claimOrder(process.argv[2]!, process.argv[3]!, JSON.parse(process.argv[4]!), 24) ?? "claimed");

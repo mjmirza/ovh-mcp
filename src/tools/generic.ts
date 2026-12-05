@@ -58,11 +58,11 @@ export function registerGenericTools(server: McpServer, cfg: OvhConfig): void {
           if (asked === "decline") return text(HUMAN_DECLINED, true);
           const stale = asked === "accept" ? await check() : undefined;
           if (stale) return text(stale, true);
-          const claimed = cartId ? reserveCart(cfg, cartId, cfg.duplicateWindowHours ?? 24, args.duplicate_override_reason) : undefined;
+          const claimed = cartId ? reserveCart(cartId, cfg.duplicateWindowHours ?? 24, args.duplicate_override_reason) : undefined;
           if (claimed) return text(claimed, true);
         }
         const first = await ovhRequestFull(cfg, { api, method, path: args.path, query: args.query, body }).catch((err) => {
-          if (cartId) releaseCart(cfg, cartId, err);
+          if (cartId) releaseCart(cartId, err);
           throw err;
         });
         let data = first.data;

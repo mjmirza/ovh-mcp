@@ -12,8 +12,8 @@ import { resetRights } from "../src/tools/common.js";
 import { resetCatalogs } from "../src/catalog.js";
 import { resetOrderGuard } from "../src/order-guard.js";
 
-// Order reservations and saved accounts go to a throwaway home, never the real ~/.ovh-mcp.
-process.env.OVH_MCP_HOME ||= mkdtempSync(join(tmpdir(), "ovh-mcp-test-"));
+// Order reservations and saved accounts always go to a fresh throwaway home, even when one is inherited.
+process.env.OVH_MCP_HOME = mkdtempSync(join(tmpdir(), "ovh-mcp-test-"));
 
 export const KEYS = { ak: "AppKeyAAAA1234567", as: "AppSecretBBBBBBBBBBBBBBBBBBBBBBBBB", ck: "ConsumerCCCCCCCCCCCCCCCCCCCCCCCCC" };
 
@@ -80,6 +80,7 @@ export const orderGuardReads = (cart: string): Route[] => [
   on("GET", `/order/cart/${cart}/item/7/configuration/1`, { id: 1, label: "vps_datacenter", value: "DE" }),
   on("GET", "/vps/order/rule/datacenter", { datacenters: [{ datacenter: "DE", status: "available" }] }),
   on("GET", "/me/order", []),
+  on("GET", "/me", { nichandle: "ab12345-ovh", ovhSubsidiary: "DE" }),
 ];
 
 export async function client(cfg: OvhConfig, env: NodeJS.ProcessEnv = {}): Promise<{ call: (name: string, args?: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>; tools: () => Promise<Array<{ name: string; title?: string; description?: string }>>; close: () => Promise<void> }> {

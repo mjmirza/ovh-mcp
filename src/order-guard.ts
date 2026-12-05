@@ -1,7 +1,8 @@
-// Duplicate-order and stock guard. Runs right before a cart checkout, reads only, and refuses
-// a checkout that repeats a recent order, reuses a cart, or buys something out of stock.
-import { createHash } from "node:crypto";
+// Duplicate-order and stock guard. Runs right before a cart checkout, reads OVHcloud only, and keeps
+// each claimed cart in a local file. Refuses a repeat order, a reused cart, or an out-of-stock item.
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { OvhConfig } from "./config.js";
 import { ovhRequest } from "./http.js";
@@ -25,11 +26,17 @@ interface CartLine extends OrderShape {
 }
 
 const NOTHING = "Nothing was ordered.";
+const HOUR = 3600e3;
+const MAX_WINDOW_HOURS = 720;
 const MAX_RECENT_ORDERS = 25;
+const LOCK_STALE_MS = 30000;
+const LOCK_WAIT_MS = 5000;
 const VPS_PRODUCTS = new Set(["vps"]);
 const DEDICATED_PRODUCTS = new Set(["eco", "baremetalservers", "dedicated"]);
 // dedicated.AvailabilityEnum values that promise delivery, from the live OVHcloud schema. Anything else refuses.
 const IN_STOCK = new Set(["1h-low", "1h-high", "24h", "72h", "120h", "240h", "480h", "720h", "1440h", "2160h"]);
+// The hardware parts of dedicated.DatacenterAvailability, each matched to a cart option.
+const HARDWARE_FIELDS = ["memory", "storage", "systemStorage", "gpu"];
 const VPS_HINT = "Pick another datacenter with vps_datacenters, or retry later.";
 const DEDICATED_HINT = "Check other datacenters and hardware with ovh_request GET /dedicated/server/datacenter/availabilities?planCode=<plan>, or retry later.";
 
@@ -38,8 +45,9 @@ const norm = (v: unknown) => String(v ?? "").trim().toLowerCase();
 const isId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v);
 const text = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
-/** Malformed OVHcloud data. The guard refuses on it instead of reading it as clean. */
+/** Malformed OVHcloud or store data. The guard refuses on it instead of reading it as clean. */
 class BadData extends Error {}
+class ValidatedCart extends Error {}
 const need = (ok: boolean, what: string) => {
   if (!ok) throw new BadData(what);
 };
@@ -49,22 +57,35 @@ const hardware = (o: OrderShape) => new Set((o.options ?? []).map(norm).filter((
 const within = (x: Set<string>, y: Set<string>) => [...x].every((v) => y.has(v));
 
 /**
- * Same plan, no shared configuration label with a different value, and hardware where one side's options all
- * appear on the other. A field missing on one side counts as a match, so a missing detail never hides a duplicate.
+ * Same plan, no shared label whose two known values differ, and hardware where one side's options all appear
+ * on the other. A missing or empty field counts as a match, so an unknown detail never hides a duplicate.
  */
 export function sameOrder(a: OrderShape, b: OrderShape): boolean {
   if (norm(a.planCode) !== norm(b.planCode)) return false;
-  if (Object.keys(a.config).some((k) => k in b.config && norm(a.config[k]) !== norm(b.config[k]))) return false;
+  if (Object.keys(a.config).some((k) => norm(a.config[k]) && norm(b.config[k]) && norm(a.config[k]) !== norm(b.config[k]))) return false;
   const ha = hardware(a);
   const hb = hardware(b);
   return within(ha, hb) || within(hb, ha);
 }
 
-/** Where an order goes, for messages only. */
+/** Where an order goes, for the stock lookup and for messages. */
 function placeOf(config: Record<string, string>): string | undefined {
-  const keys = Object.keys(config);
+  const keys = Object.keys(config).filter((k) => text(config[k]));
   const k = keys.find((x) => /(^|_)datacenter$/i.test(x)) ?? keys.find((x) => /(^|_)(region|zone)$/i.test(x));
   return k ? config[k] : undefined;
+}
+
+// The account is the OVHcloud nichandle, so two key pairs on one account share their reservations.
+const accounts = new Map<string, string>();
+async function accountOf(cfg: OvhConfig): Promise<string> {
+  const key = `${cfg.endpoint}\n${cfg.appKey ?? ""}\n${cfg.consumerKey ?? ""}`;
+  const hit = accounts.get(key);
+  if (hit) return hit;
+  const me = (await get(cfg, "/me")) as Json;
+  need(text(me?.nichandle), "account id");
+  const id = `${cfg.endpoint}:${norm(me.nichandle)}`;
+  accounts.set(key, id);
+  return id;
 }
 
 // Reservations live in a file shared by every ovh-mcp process of this user, so another process
@@ -72,12 +93,22 @@ function placeOf(config: Record<string, string>): string | undefined {
 interface Entry {
   account: string;
   cartId: string;
+  created: number;
   expires: number;
   lines: OrderShape[];
 }
 
 const storeFile = () => path.join(homeDir(), "order-reservations.json");
-const accountOf = (cfg: OvhConfig) => createHash("sha256").update(`${cfg.endpoint}\n${cfg.appKey ?? ""}\n${cfg.consumerKey ?? ""}`).digest("hex").slice(0, 24);
+const lockFile = () => `${storeFile()}.lock`;
+
+const isShape = (l: Json) => text(l?.planCode) && l.config && typeof l.config === "object" && Object.values(l.config).every((v) => typeof v === "string") && (l.options === undefined || (Array.isArray(l.options) && l.options.every((o: unknown) => typeof o === "string")));
+
+/** Every entry is checked. One bad entry refuses rather than silently dropping or keeping a claim. */
+function validEntry(e: Json, now: number): boolean {
+  const slack = 60e3;
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+  return text(e?.account) && text(e.cartId) && ok(e.created) && ok(e.expires) && e.created <= now + slack && e.expires > e.created && e.expires - e.created <= MAX_WINDOW_HOURS * HOUR + slack && Array.isArray(e.lines) && e.lines.length > 0 && e.lines.every(isShape);
+}
 
 function readStore(): Entry[] {
   let raw: string;
@@ -87,65 +118,109 @@ function readStore(): Entry[] {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw err;
   }
-  const data = JSON.parse(raw) as { version?: number; entries?: Entry[] };
-  if (data?.version !== 1 || !Array.isArray(data.entries)) throw new BadData("reservation store");
-  return data.entries.filter((e) => e && e.expires > Date.now());
+  const data = JSON.parse(raw) as { version?: number; entries?: Json[] };
+  const now = Date.now();
+  need(data?.version === 1 && Array.isArray(data.entries) && data.entries.every((e) => validEntry(e, now)), "reservation store");
+  return (data.entries as Entry[]).filter((e) => e.expires > now);
 }
 
 function writeStore(entries: Entry[]): void {
   const file = storeFile();
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify({ version: 1, entries }) + "\n", { mode: 0o600, flag: "wx" });
   fs.renameSync(tmp, file);
 }
 
-/** Runs fn while holding an exclusive lock directory. A lock older than 30s is a crashed holder. */
-function locked<T>(fn: () => T): T {
-  const lock = `${storeFile()}.lock`;
-  fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });
-  const deadline = Date.now() + 5000;
+const lockToken = (): string | undefined => {
+  try {
+    return fs.readFileSync(lockFile(), "utf8");
+  } catch {
+    return undefined;
+  }
+};
+
+/** Takes a stale lock only if it still holds the token seen as stale. A fresh lock moved by mistake goes back. */
+export function steal(seen: string): void {
+  const aside = `${lockFile()}.${process.pid}.${randomBytes(6).toString("hex")}.stale`;
+  try {
+    fs.renameSync(lockFile(), aside);
+  } catch {
+    return;
+  }
+  let moved = "";
+  try {
+    moved = fs.readFileSync(aside, "utf8");
+  } catch {
+    /* gone means nothing to restore */
+  }
+  if (moved !== seen) {
+    try {
+      fs.linkSync(aside, lockFile());
+    } catch {
+      /* a newer lock exists, so the displaced owner fails its ownership check */
+    }
+  }
+  fs.rmSync(aside, { force: true });
+}
+
+/**
+ * Runs fn while holding an exclusive lock file with an owner token. fn gets `owned`, which throws when
+ * the lock was taken as stale meanwhile, so a paused holder never overwrites a newer writer's store.
+ */
+function locked<T>(fn: (owned: () => void) => T): T {
+  fs.mkdirSync(path.dirname(lockFile()), { recursive: true, mode: 0o700 });
+  const token = `${process.pid} ${randomBytes(8).toString("hex")}`;
+  const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
-      fs.mkdirSync(lock);
+      fs.writeFileSync(lockFile(), token, { flag: "wx", mode: 0o600 });
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      const age = Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
-      if (age > 30000) fs.rmSync(lock, { recursive: true, force: true });
+      const seen = lockToken();
+      const mtime = fs.statSync(lockFile(), { throwIfNoEntry: false })?.mtimeMs;
+      if (seen !== undefined && mtime !== undefined && Date.now() - mtime > LOCK_STALE_MS) steal(seen);
       else if (Date.now() > deadline) throw new Error("reservation store is locked");
       else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
   }
+  const owned = () => {
+    if (lockToken() !== token) throw new Error("reservation lock was taken over");
+  };
   try {
-    return fn();
+    return fn(owned);
   } finally {
-    fs.rmSync(lock, { recursive: true, force: true });
+    if (lockToken() === token) fs.rmSync(lockFile(), { force: true });
   }
 }
 
-const storeTrouble = () => `Refused. The order reservations in ${storeFile()} could not be read or written, so a repeat purchase cannot be ruled out. ${NOTHING} Delete that file if it is damaged and no other ovh-mcp is ordering.`;
-const reusedCart = (cartId: string) => `DUPLICATE GUARD. Cart ${cartId} was already checked out from this account. ${NOTHING} Build a new cart to order again.`;
+const storeTrouble = () => `Refused. The order reservations in ${storeFile()} could not be read or written, so a repeat purchase cannot be ruled out. ${NOTHING} A checkout may still be pending, so check billing kind orders (GET /me/order) before ordering again, then retry in a minute.`;
+const reusedCart = (cartId: string) => `DUPLICATE GUARD. Cart ${cartId} was already claimed for checkout from this account. The checkout may or may not have been sent. ${NOTHING} Check billing kind orders (GET /me/order) before building a new cart.`;
 
 function twinIn(entries: Entry[], account: string, cartId: string, lines: OrderShape[], windowHours: number): string | undefined {
-  const twin = entries.find((e) => e.account === account && e.cartId !== norm(cartId) && e.lines.some((a) => lines.some((b) => sameOrder(a, b))));
-  return twin ? `DUPLICATE GUARD. The same order was checked out in cart ${twin.cartId} within the last ${windowHours}h. ${NOTHING} If a second one is intended, pass duplicate_override_reason saying why.` : undefined;
+  const now = Date.now();
+  const twin = entries.find((e) => e.account === account && e.cartId !== norm(cartId) && e.created >= now - windowHours * HOUR && e.lines.some((a) => lines.some((b) => sameOrder(a, b))));
+  if (!twin) return undefined;
+  const age = Math.max(0, Math.round((now - twin.created) / HOUR));
+  return `DUPLICATE GUARD. The same order was claimed for checkout in cart ${twin.cartId} ${age}h ago, within the ${windowHours}h window. ${NOTHING} If a second one is intended, pass duplicate_override_reason saying why.`;
 }
 
 /**
  * Claims a cart for one checkout, atomically across processes. Returns a refusal when the cart,
  * or the same order in another cart, is already claimed. The override skips only the second check.
  */
-export function claimOrder(cfg: OvhConfig, cartId: string, lines: OrderShape[], windowHours: number, overrideReason?: string): string | undefined {
+export function claimOrder(account: string, cartId: string, lines: OrderShape[], windowHours: number, overrideReason?: string): string | undefined {
   if (!lines.length) return `Refused. The cart was not checked before checkout. ${NOTHING}`;
-  const account = accountOf(cfg);
   try {
-    return locked(() => {
+    return locked((owned) => {
       const entries = readStore();
       if (entries.some((e) => e.account === account && e.cartId === norm(cartId))) return reusedCart(cartId);
       const twin = overrideReason ? undefined : twinIn(entries, account, cartId, lines, windowHours);
       if (twin) return twin;
-      writeStore([...entries, { account, cartId: norm(cartId), expires: Date.now() + windowHours * 3600e3, lines: lines.map(({ planCode, config, options }) => ({ planCode, config, options })) }]);
+      const now = Date.now();
+      owned();
+      writeStore([...entries, { account, cartId: norm(cartId), created: now, expires: now + MAX_WINDOW_HOURS * HOUR, lines: lines.map(({ planCode, config, options }) => ({ planCode, config, options })) }]);
       return undefined;
     });
   } catch {
@@ -153,40 +228,57 @@ export function claimOrder(cfg: OvhConfig, cartId: string, lines: OrderShape[], 
   }
 }
 
-const linesSeen = new Map<string, CartLine[]>();
+const linesSeen = new Map<string, { account: string; lines: CartLine[] }>();
 
-/** Claims the cart with the lines the last checkOrder read. */
-export function reserveCart(cfg: OvhConfig, cartId: string, windowHours: number, overrideReason?: string): string | undefined {
-  return claimOrder(cfg, cartId, linesSeen.get(norm(cartId)) ?? [], windowHours, overrideReason);
+/** Claims the cart with the account and lines the last checkOrder read. */
+export function reserveCart(cartId: string, windowHours: number, overrideReason?: string): string | undefined {
+  const seen = linesSeen.get(norm(cartId));
+  if (!seen) return `Refused. The cart was not checked before checkout. ${NOTHING}`;
+  return claimOrder(seen.account, cartId, seen.lines, windowHours, overrideReason);
 }
 
 /** Frees a claim when the checkout surely did not reach OVHcloud or was refused by it. */
-export function releaseCart(cfg: OvhConfig, cartId: string, err: unknown): void {
+export function releaseCart(cartId: string, err: unknown): void {
   const maybeSent = err instanceof OvhApiError && (err.status >= 500 || (err.status === 0 && ["timeout", "network_error", "response_too_large"].includes(err.errorClass)));
-  if (maybeSent) return;
-  const account = accountOf(cfg);
+  const account = linesSeen.get(norm(cartId))?.account;
+  if (maybeSent || !account) return;
   try {
-    locked(() => writeStore(readStore().filter((e) => !(e.account === account && e.cartId === norm(cartId)))));
+    locked((owned) => {
+      const keep = readStore().filter((e) => !(e.account === account && e.cartId === norm(cartId)));
+      owned();
+      writeStore(keep);
+    });
   } catch {
     /* a claim that cannot be freed only blocks a retry, which is the safe side */
   }
 }
 
-/** Test hook. Forgets every claimed cart. */
+const inside = (child: string, parent: string) => {
+  const rel = path.relative(parent, child);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+};
+
+/** Test hook. Forgets every claimed cart, and refuses to touch a home outside the temp dir. */
 export function resetOrderGuard(): void {
+  const home = path.resolve(homeDir());
+  const tmps = [os.tmpdir(), fs.realpathSync(os.tmpdir())];
+  if (!tmps.some((t) => inside(home, t))) throw new Error(`resetOrderGuard only clears a temporary home, not ${home}`);
   linesSeen.clear();
+  accounts.clear();
   fs.rmSync(storeFile(), { force: true });
-  fs.rmSync(`${storeFile()}.lock`, { recursive: true, force: true });
+  fs.rmSync(lockFile(), { force: true });
 }
 
 async function readCart(cfg: OvhConfig, cartId: string): Promise<CartLine[]> {
   const c = seg(cartId);
   const cart = (await get(cfg, `/order/cart/${c}`)) as Json;
+  if (cart?.readOnly === true) throw new ValidatedCart();
   need(Array.isArray(cart?.items) && cart.items.length > 0 && cart.items.every(isId), "cart items");
   const items = (await Promise.all((cart.items as number[]).map((id) => get(cfg, `/order/cart/${c}/item/${seg(id)}`)))) as Json[];
   for (const i of items) {
     need(isId(i?.itemId) && text(i.productId) && text(i.settings?.planCode), "cart item");
-    need(i.configurations === undefined || (Array.isArray(i.configurations) && i.configurations.every(isId)), "cart item configurations");
+    // configurations may be null in the order.cart.Item schema.
+    need(i.configurations == null || (Array.isArray(i.configurations) && i.configurations.every(isId)), "cart item configurations");
     need(i.parentItemId == null || isId(i.parentItemId), "cart item parent");
   }
   const tops = items.filter((i) => i.parentItemId == null);
@@ -221,12 +313,20 @@ async function recentOrders(cfg: OvhConfig, since: Date): Promise<PastOrder[]> {
       need(rows.every((e) => text(e?.order?.plan?.code) && (e.order.configurations == null || Array.isArray(e.order.configurations))), "order detail extension");
       const codes = rows.map((e) => String(e.order.plan.code));
       return rows.map((e) => {
-        const config = Object.fromEntries(((e.order.configurations ?? []) as Json[]).filter((x) => text(x?.label)).map((x) => [String(x.label), String(x.value ?? "")]));
+        // A label without a value is unknown, so it is left out and cannot separate two orders.
+        const config = Object.fromEntries(((e.order.configurations ?? []) as Json[]).filter((x) => text(x?.label) && text(x.value)).map((x) => [String(x.label), String(x.value)]));
         return { orderId, planCode: String(e.order.plan.code), config, options: codes };
       });
     }),
   );
   return perOrder.flat();
+}
+
+/** A stock row fits when its hardware parts and the cart's hardware options account for each other exactly. */
+function fitsHardware(row: Json, line: CartLine): boolean {
+  const picked = [...hardware(line)];
+  const parts = HARDWARE_FIELDS.map((k) => row[k]).filter(text).map(norm);
+  return parts.every((p) => picked.some((o) => o.startsWith(p))) && picked.every((o) => parts.some((p) => o.startsWith(p)));
 }
 
 /** Why the line cannot be ordered now, or undefined when OVHcloud reports it in stock. */
@@ -246,8 +346,7 @@ async function stockProblem(cfg: OvhConfig, line: CartLine, subsidiary: () => Pr
   }
   const rows = (await get(cfg, "/dedicated/server/datacenter/availabilities", { planCode: line.planCode, datacenters: norm(where) })) as unknown;
   need(Array.isArray(rows), "dedicated stock");
-  // The cart's memory and storage options carry the hardware, e.g. ram-64g-ecc-2400-24sk50-v1.
-  const fits = (rows as Json[]).filter((r) => norm(r?.planCode) === norm(line.planCode) && ["memory", "storage"].every((k) => !r[k] || line.options.some((o) => norm(o).startsWith(norm(r[k])))));
+  const fits = (rows as Json[]).filter((r) => norm(r?.planCode) === norm(line.planCode) && fitsHardware(r, line));
   if (!fits.length) return `no availability entry matches ${line.planCode} with ${line.options.join(", ") || "no options"} in ${where}`;
   const states = fits.map((r) => String(((r.datacenters ?? []) as Json[]).find((d) => norm(d?.datacenter) === norm(where))?.availability ?? "not offered"));
   return states.some((s) => IN_STOCK.has(norm(s))) ? undefined : `${line.planCode} in ${where} is ${states.map((s) => s || "empty").join(", ")}`;
@@ -262,10 +361,15 @@ export interface OrderCheck {
 
 /**
  * A refusal text when the checkout must not run, or undefined when it may. Reads only.
- * The override skips the repeat-order checks, never the reused-cart or the stock check.
+ * The override skips the repeat-order checks, never the reused-cart, validated-cart or stock check.
  */
 export async function checkOrder(cfg: OvhConfig, o: OrderCheck): Promise<string | undefined> {
-  const account = accountOf(cfg);
+  let account: string;
+  try {
+    account = await accountOf(cfg);
+  } catch {
+    return `Refused. The OVHcloud account id (GET /me) could not be read, so earlier checkouts cannot be matched to this account. ${NOTHING}`;
+  }
   let entries: Entry[];
   try {
     entries = readStore();
@@ -276,10 +380,11 @@ export async function checkOrder(cfg: OvhConfig, o: OrderCheck): Promise<string 
   let lines: CartLine[];
   try {
     lines = await readCart(cfg, o.cartId);
-  } catch {
+  } catch (err) {
+    if (err instanceof ValidatedCart) return `Refused. Cart ${o.cartId} was already validated by OVHcloud (readOnly), so it may already be ordered. ${NOTHING} Check billing kind orders (GET /me/order).`;
     return `Refused. The cart contents could not be read or were incomplete, so stock and duplicates cannot be checked. ${NOTHING}`;
   }
-  linesSeen.set(norm(o.cartId), lines);
+  linesSeen.set(norm(o.cartId), { account, lines });
 
   for (const line of lines) {
     const hint = VPS_PRODUCTS.has(norm(line.productId)) ? VPS_HINT : DEDICATED_HINT;
@@ -297,7 +402,7 @@ export async function checkOrder(cfg: OvhConfig, o: OrderCheck): Promise<string 
   if (twin) return twin;
   let past: PastOrder[];
   try {
-    past = await recentOrders(cfg, new Date(Date.now() - o.windowHours * 3600e3));
+    past = await recentOrders(cfg, new Date(Date.now() - o.windowHours * HOUR));
   } catch (err) {
     const why = err instanceof OvhApiError ? `HTTP ${err.status}` : err instanceof BadData && err.message.startsWith("there are") ? err.message : "missing or malformed answer";
     return `DUPLICATE GUARD. The server could not read your recent orders (${oneLine(why, 160)}), so a repeat purchase cannot be ruled out. ${NOTHING} Check billing kind orders, then pass duplicate_override_reason if this order is intended.`;
