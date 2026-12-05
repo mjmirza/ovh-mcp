@@ -2,6 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { hostname } from "node:os";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -83,6 +84,7 @@ function history(past: Past[], fail = false): Route[] {
     on("GET", "/me", { nichandle: "ab12345-ovh" }),
     on("GET", "/me/order", (r) => (fail ? { status: 500, body: { message: "boom" } } : past.filter((o) => Date.now() - o.hoursAgo * HOUR >= fromOf(r.url)).map((o) => o.id))),
     on("GET", /^\/me\/order\/\d+\/details$/, [1, 2]),
+    on("GET", /^\/me\/order\/\d+\/details\/\d+$/, (r) => ({ domain: `srv-${r.path.split("/")[3]}` })),
     on("GET", /^\/me\/order\/\d+\/details\/2\/extension$/, { status: 404, body: { message: "not found" } }),
     on("GET", /^\/me\/order\/\d+\/details\/1\/extension$/, (r) => {
       const o = past.find((p) => r.path.startsWith(`/me/order/${p.id}/`))!;
@@ -469,23 +471,37 @@ const vpsLine = { planCode: "vps-2025-model1", config: { vps_datacenter: "DE", v
   const outs = await Promise.all(runs);
   const kept = JSON.parse(readFileSync(ACCOUNT_STORE(), "utf8")).entries.length;
   assert(`8 parallel writers all claim and all 8 reservations are kept (${outs.filter((o) => o === "claimed").length} claimed, ${kept} kept)`, outs.every((o) => o === "claimed") && kept === 8);
+  const LOCK = `${ACCOUNT_STORE()}.lock`;
+  const lockOf = (pid: number, host = hostname()) => JSON.stringify({ pid, host, id: `t${pid}` });
+  const aged = (ms: number) => utimesSync(LOCK, new Date(Date.now() - ms), new Date(Date.now() - ms));
+  const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
   mockFetch([]);
-  writeFileSync(`${ACCOUNT_STORE()}.lock`, "99999999 deadbeef");
-  utimesSync(`${ACCOUNT_STORE()}.lock`, new Date(Date.now() - 60e3), new Date(Date.now() - 60e3));
-  assert("a crashed holder's lock is recovered", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
+  writeFileSync(LOCK, lockOf(Number(dead.stdout)));
+  assert("a lock whose owner process is dead is recovered at once", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
   mockFetch([]);
-  writeFileSync(`${ACCOUNT_STORE()}.lock`, "12345 live");
-  const t = Date.now();
-  const r = claimOrder(ACCOUNT, CART, [vpsLine], 24);
+  writeFileSync(LOCK, lockOf(process.pid));
+  aged(60e3);
+  let t = Date.now();
+  let r = claimOrder(ACCOUNT, CART, [vpsLine], 24);
+  const live = existsSync(LOCK) ? readFileSync(LOCK, "utf8") : "";
+  assert("a live owner past the stale age is never stolen, the claim waits and refuses", typeof r === "string" && r.includes("Nothing was ordered") && Date.now() - t >= 4000 && live === lockOf(process.pid));
   mockFetch([]);
-  writeFileSync(`${ACCOUNT_STORE()}.lock`, "222 fresh");
+  writeFileSync(LOCK, lockOf(process.pid, "other-host"));
+  aged(60e3);
+  t = Date.now();
+  r = claimOrder(ACCOUNT, CART, [vpsLine], 24);
+  assert("another host's lock 1 min old is kept", typeof r === "string" && existsSync(LOCK) && readFileSync(LOCK, "utf8") === lockOf(process.pid, "other-host"));
+  mockFetch([]);
+  writeFileSync(LOCK, lockOf(process.pid, "other-host"));
+  aged(11 * 60e3);
+  assert("another host's lock 11 min old is recovered", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
+  mockFetch([]);
+  writeFileSync(LOCK, "222 fresh");
   steal("111 stale");
-  assert("a steal that finds a newer token puts that lock back", existsSync(`${ACCOUNT_STORE()}.lock`) && readFileSync(`${ACCOUNT_STORE()}.lock`, "utf8") === "222 fresh");
-  if (!existsSync(`${ACCOUNT_STORE()}.lock`)) writeFileSync(`${ACCOUNT_STORE()}.lock`, "222 fresh");
+  assert("a steal that finds a newer token puts that lock back", existsSync(LOCK) && readFileSync(LOCK, "utf8") === "222 fresh");
+  if (!existsSync(LOCK)) writeFileSync(LOCK, "222 fresh");
   steal("222 fresh");
-  assert("a steal that finds the stale token removes it", !existsSync(`${ACCOUNT_STORE()}.lock`));
-  writeFileSync(`${ACCOUNT_STORE()}.lock`, "12345 live");
-  assert("a live holder's lock is never taken, the claim refuses", typeof r === "string" && r.includes("Nothing was ordered") && Date.now() - t >= 4000 && readFileSync(`${ACCOUNT_STORE()}.lock`, "utf8") === "12345 live");
+  assert("a steal that finds the stale token removes it", !existsSync(LOCK));
 }
 
 // The store. Every entry is checked, the current window decides, and the advice never drops a pending order.
@@ -536,6 +552,58 @@ const vpsLine = { planCode: "vps-2025-model1", config: { vps_datacenter: "DE", v
   c = await client(billed);
   const r = await c.call("vps_order", { ...order, duplicate_override_reason: "intended second order for a test" });
   assert("a read-only, already validated cart is refused even with an override", r.isError && r.text.includes("already validated") && checkouts() === 0);
+  await c.close();
+}
+
+// Round 3. Exact hardware codes, a failed final price read, and history kept per server.
+{
+  const raw = { method: "POST", path: `/order/cart/${KS}/checkout`, body: {}, confirm: true };
+  mockFetch([
+    on("GET", `/order/cart/${KS}`, { cartId: KS, items: [1, 2, 3, 4] }),
+    on("GET", `/order/cart/${KS}/item/4`, { itemId: 4, productId: "eco", parentItemId: 1, settings: { planCode: "sys-ssd-5000-24sk50-v1" }, configurations: [] }),
+    on("GET", "/dedicated/server/datacenter/availabilities", [{ planCode: "24sk50-v1", memory: "ram-64g-ecc-2400", storage: "softraid-2x4000sa", systemStorage: "sys-ssd-500", datacenters: [{ datacenter: "gra", availability: "72H" }] }]),
+    ...ksCart("72H"),
+    ...history([]),
+  ]);
+  const c = await client(billed);
+  assert("stock for sys-ssd-500 never stands in for a sys-ssd-5000 disk", (await c.call("ovh_request", raw)).isError && checkouts() === 0);
+  await c.close();
+}
+for (const [label, fail] of [["a 503", { status: 503, body: { message: "down" } }], ["a null body", null]] as const) {
+  let reads = 0;
+  mockFetch([
+    ...vpsCart().filter((_, i) => i !== 6),
+    on("GET", `/order/cart/${CART}/checkout`, () => (++reads === 2 ? fail : { prices: { withTax: { value: 27.95, currencyCode: "EUR" }, withoutTax: { value: 1 } } })),
+    ...history([]),
+  ]);
+  const c = await client(billed); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+  const r = await c.call("vps_order", order); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+  assert(`${label} on the final price read refuses and frees the cart`, r.isError && checkouts() === 0 && !storeHas(CART));
+  await c.close(); // BESTPRACTICE_OK each case swaps the shared mock, so they run in order
+}
+{
+  // One past order, two servers. gra had 32 GB, fra had 64 GB and the same 4 TB disks as the new cart.
+  const lines: Record<number, [string, string, Array<{ label: string; value: string }>]> = {
+    1: ["srv-a", "24sk50-v1", [{ label: "dedicated_datacenter", value: "gra" }]],
+    2: ["srv-a", "ram-32g-ecc-2400-24sk50-v1", []],
+    3: ["srv-b", "24sk50-v1", [{ label: "dedicated_datacenter", value: "fra" }]],
+    4: ["srv-b", "ram-64g-ecc-2400-24sk50-v1", []],
+    5: ["srv-b", "softraid-2x4000sa-24sk50-v1", []],
+  };
+  mockFetch([
+    on("GET", "/me", { nichandle: "ab12345-ovh" }),
+    on("GET", "/me/order", [9]),
+    on("GET", "/me/order/9/details", [1, 2, 3, 4, 5]),
+    on("GET", /^\/me\/order\/9\/details\/\d$/, (q) => ({ domain: lines[Number(q.path.split("/").pop())]![0] })),
+    on("GET", /^\/me\/order\/9\/details\/\d\/extension$/, (q) => {
+      const [, code, configurations] = lines[Number(q.path.split("/")[5])]!;
+      return { order: { configurations, plan: { code } } };
+    }),
+    ...ksCart("72H"),
+  ]);
+  const c = await client(billed);
+  const r = await c.call("ovh_request", { method: "POST", path: `/order/cart/${KS}/checkout`, body: {}, confirm: true });
+  assert("a past 32 GB gra server does not borrow the fra server's 64 GB to block a new 64 GB gra", !r.isError && checkouts() === 1);
   await c.close();
 }
 

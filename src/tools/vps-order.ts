@@ -219,10 +219,14 @@ export function registerVpsOrderTools(server: McpServer, cfg: OvhConfig): void {
         // Claim first: the lock may wait, so the price read after it is the last thing before the POST.
         const claimed = reserveCart(a.cart_id, cfg.duplicateWindowHours ?? 24, a.duplicate_override_reason);
         if (claimed) return text(claimed, true);
-        const after = priceView(await call(cfg, "GET", `/order/cart/${c}/checkout`).catch((err) => {
-          releaseCart(a.cart_id, err);
+        // Nothing is sent before the POST, so any failure here frees the claim.
+        let after: Json;
+        try {
+          after = priceView(await call(cfg, "GET", `/order/cart/${c}/checkout`));
+        } catch (err) {
+          releaseCart(a.cart_id);
           throw err;
-        }));
+        }
         if (after.withTax === undefined || !Number.isFinite(Number(after.withTax)) || Math.abs(Number(after.withTax) - a.expected_total) > 0.005) {
           releaseCart(a.cart_id, undefined);
           return text(`Refused. The price changed before checkout: it is now ${after.withTax} ${after.currency} with tax. Nothing was ordered. Run vps_quote again.`, true);

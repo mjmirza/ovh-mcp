@@ -29,7 +29,8 @@ const NOTHING = "Nothing was ordered.";
 const HOUR = 3600e3;
 const MAX_WINDOW_HOURS = 720;
 const MAX_RECENT_ORDERS = 25;
-const LOCK_STALE_MS = 30000;
+// A lock is taken over only when its owner is dead here, or it comes from another host and is this old.
+const FOREIGN_LOCK_STALE_MS = 10 * 60e3;
 const LOCK_WAIT_MS = 5000;
 const VPS_PRODUCTS = new Set(["vps"]);
 const DEDICATED_PRODUCTS = new Set(["eco", "baremetalservers", "dedicated"]);
@@ -164,13 +165,34 @@ export function steal(seen: string): void {
   fs.rmSync(aside, { force: true });
 }
 
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+};
+
+/** Age alone never frees a live local owner. Only a dead pid here, or an old lock from another host. */
+function stealable(raw: string, mtime: number): boolean {
+  let owner: Json | undefined;
+  try {
+    owner = JSON.parse(raw) as Json;
+  } catch {
+    owner = undefined;
+  }
+  if (owner && isId(owner.pid) && text(owner.host) && owner.host === os.hostname()) return !alive(owner.pid);
+  return Date.now() - mtime > FOREIGN_LOCK_STALE_MS;
+}
+
 /**
- * Runs fn while holding an exclusive lock file with an owner token. fn gets `owned`, which throws when
- * the lock was taken as stale meanwhile, so a paused holder never overwrites a newer writer's store.
+ * Runs fn while holding an exclusive lock file that names its owner. fn gets `owned`, which throws when the
+ * lock is no longer ours. The lock is released by rename-aside and token check, so another's is never deleted.
  */
 function locked<T>(fn: (owned: () => void) => T): T {
   fs.mkdirSync(path.dirname(lockFile()), { recursive: true, mode: 0o700 });
-  const token = `${process.pid} ${randomBytes(8).toString("hex")}`;
+  const token = JSON.stringify({ pid: process.pid, host: os.hostname(), id: randomBytes(8).toString("hex") });
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
@@ -180,7 +202,7 @@ function locked<T>(fn: (owned: () => void) => T): T {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
       const seen = lockToken();
       const mtime = fs.statSync(lockFile(), { throwIfNoEntry: false })?.mtimeMs;
-      if (seen !== undefined && mtime !== undefined && Date.now() - mtime > LOCK_STALE_MS) steal(seen);
+      if (seen !== undefined && mtime !== undefined && stealable(seen, mtime)) steal(seen);
       else if (Date.now() > deadline) throw new Error("reservation store is locked");
       else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
@@ -191,7 +213,7 @@ function locked<T>(fn: (owned: () => void) => T): T {
   try {
     return fn(owned);
   } finally {
-    if (lockToken() === token) fs.rmSync(lockFile(), { force: true });
+    steal(token);
   }
 }
 
@@ -238,7 +260,7 @@ export function reserveCart(cartId: string, windowHours: number, overrideReason?
 }
 
 /** Frees a claim when the checkout surely did not reach OVHcloud or was refused by it. */
-export function releaseCart(cartId: string, err: unknown): void {
+export function releaseCart(cartId: string, err?: unknown): void {
   const maybeSent = err instanceof OvhApiError && (err.status >= 500 || (err.status === 0 && ["timeout", "network_error", "response_too_large"].includes(err.errorClass)));
   const account = linesSeen.get(norm(cartId))?.account;
   if (maybeSent || !account) return;
@@ -308,25 +330,34 @@ async function recentOrders(cfg: OvhConfig, since: Date): Promise<PastOrder[]> {
     list.map(async (orderId) => {
       const details = (await get(cfg, `/me/order/${seg(orderId)}/details`)) as unknown;
       need(Array.isArray(details) && details.every(isId), "order details");
-      const ext = (await Promise.all((details as number[]).map((d) => get(cfg, `/me/order/${seg(orderId)}/details/${seg(d)}/extension`).catch((err) => (err instanceof OvhApiError && err.status === 404 ? undefined : Promise.reject(err)))))) as Array<Json | undefined>;
-      const rows = ext.filter((e) => e !== undefined) as Json[];
-      need(rows.every((e) => text(e?.order?.plan?.code) && (e.order.configurations == null || Array.isArray(e.order.configurations))), "order detail extension");
-      const codes = rows.map((e) => String(e.order.plan.code));
-      return rows.map((e) => {
+      const read = await Promise.all(
+        (details as number[]).map(async (d) => {
+          const base = `/me/order/${seg(orderId)}/details/${seg(d)}`;
+          const [detail, ext] = await Promise.all([get(cfg, base), get(cfg, `${base}/extension`).catch((err) => (err instanceof OvhApiError && err.status === 404 ? undefined : Promise.reject(err)))]);
+          need(!!detail && typeof detail === "object", "order detail");
+          return { server: text(detail.domain) ? norm(detail.domain) : undefined, ext: ext as Json | undefined };
+        }),
+      );
+      const rows = read.filter((r) => r.ext !== undefined) as Array<{ server?: string; ext: Json }>;
+      need(rows.every((r) => text(r.ext?.order?.plan?.code) && (r.ext.order.configurations == null || Array.isArray(r.ext.order.configurations))), "order detail extension");
+      return rows.map((r) => {
         // A label without a value is unknown, so it is left out and cannot separate two orders.
-        const config = Object.fromEntries(((e.order.configurations ?? []) as Json[]).filter((x) => text(x?.label) && text(x.value)).map((x) => [String(x.label), String(x.value)]));
-        return { orderId, planCode: String(e.order.plan.code), config, options: codes };
+        const config = Object.fromEntries(((r.ext.order.configurations ?? []) as Json[]).filter((x) => text(x?.label) && text(x.value)).map((x) => [String(x.label), String(x.value)]));
+        // Options belong to the server they were ordered for. A line without a server has unknown options.
+        const options = r.server ? rows.filter((o) => o.server === r.server).map((o) => String(o.ext.order.plan.code)) : [];
+        return { orderId, planCode: String(r.ext.order.plan.code), config, options };
       });
     }),
   );
   return perOrder.flat();
 }
 
-/** A stock row fits when its hardware parts and the cart's hardware options account for each other exactly. */
+/** A stock row fits when its hardware parts equal the cart's options with the plan suffix removed. */
 function fitsHardware(row: Json, line: CartLine): boolean {
-  const picked = [...hardware(line)];
-  const parts = HARDWARE_FIELDS.map((k) => row[k]).filter(text).map(norm);
-  return parts.every((p) => picked.some((o) => o.startsWith(p))) && picked.every((o) => parts.some((p) => o.startsWith(p)));
+  const suffix = `-${norm(line.planCode)}`;
+  const picked = new Set([...hardware(line)].map((o) => o.slice(0, -suffix.length)));
+  const parts = new Set(HARDWARE_FIELDS.map((k) => row[k]).filter(text).map(norm));
+  return within(picked, parts) && within(parts, picked);
 }
 
 /** Why the line cannot be ordered now, or undefined when OVHcloud reports it in stock. */
