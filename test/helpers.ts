@@ -8,6 +8,7 @@ import { registerAllTools } from "../src/tools/register.js";
 import { resetClock } from "../src/http.js";
 import { resetRights } from "../src/tools/common.js";
 import { resetCatalogs } from "../src/catalog.js";
+import { resetOrderGuard } from "../src/order-guard.js";
 
 export const KEYS = { ak: "AppKeyAAAA1234567", as: "AppSecretBBBBBBBBBBBBBBBBBBBBBBBBB", ck: "ConsumerCCCCCCCCCCCCCCCCCCCCCCCCC" };
 
@@ -38,6 +39,7 @@ export function mockFetch(routes: Route[], delayMs = 0): void {
   resetClock();
   resetRights();
   resetCatalogs();
+  resetOrderGuard();
   globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
     const url = String(input);
     const u = new URL(url);
@@ -66,6 +68,14 @@ export function mockFetch(routes: Route[], delayMs = 0): void {
 /** Route helper: match method and exact path (or a regex), return a body. */
 export const on = (method: string, path: string | RegExp, body: Reply | ((r: Sent) => Reply)): Route => (req) =>
   req.method === method && (typeof path === "string" ? req.path === path : path.test(req.path)) ? (typeof body === "function" ? (body as (r: Sent) => Reply)(req) : body) : undefined;
+
+/** What the order guard reads before a checkout. One VPS in DE, in stock, no recent order. */
+export const orderGuardReads = (cart: string): Route[] => [
+  on("GET", `/order/cart/${cart}/item/7`, { itemId: 7, productId: "vps", settings: { planCode: "vps-2027-model4" }, configurations: [1] }),
+  on("GET", `/order/cart/${cart}/item/7/configuration/1`, { id: 1, label: "vps_datacenter", value: "DE" }),
+  on("GET", "/vps/order/rule/datacenter", { datacenters: [{ datacenter: "DE", status: "available" }] }),
+  on("GET", "/me/order", []),
+];
 
 export async function client(cfg: OvhConfig, env: NodeJS.ProcessEnv = {}): Promise<{ call: (name: string, args?: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>; tools: () => Promise<Array<{ name: string; title?: string; description?: string }>>; close: () => Promise<void> }> {
   const server = new McpServer({ name: "ovh-mcp", version: "test" });

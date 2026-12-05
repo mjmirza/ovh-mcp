@@ -148,6 +148,8 @@ export async function subsidiary(cfg: OvhConfig, arg?: string): Promise<string> 
 
 export const subsidiaryArg = z.string().regex(/^[A-Za-z]{2,4}$/).optional().describe("OVH subsidiary, for example DE or FR. Default from config or your account.");
 
+export const overrideArg = z.string().trim().min(10).max(300).optional().describe("Why a repeat order is intended.");
+
 export type HumanAnswer = "accept" | "decline" | "unsupported";
 
 /**

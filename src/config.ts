@@ -33,6 +33,8 @@ export interface OvhConfig {
   maxPages: number;
   /** OVH subsidiary for catalogs and carts, for example DE or FR. Empty means read it from /me. */
   subsidiary: string | undefined;
+  /** How far back a checkout looks for the same order. Default 24 hours. */
+  duplicateWindowHours?: number;
 }
 
 function positiveInt(value: string | undefined, fallback: number, max = Number.MAX_SAFE_INTEGER): number {
@@ -116,6 +118,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, file?: Record<s
     maxItems: positiveInt(env.OVH_MCP_MAX_ITEMS, 50, 500),
     maxPages: positiveInt(env.OVH_MCP_MAX_PAGES, 10, 100),
     subsidiary: sub && /^[A-Z]{2,4}$/.test(sub) ? sub : undefined,
+    duplicateWindowHours: positiveInt(env.OVH_MCP_DUPLICATE_WINDOW_HOURS, 24, 720),
   };
 }
 

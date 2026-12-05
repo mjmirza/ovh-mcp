@@ -1,6 +1,6 @@
 // Hallucination check. Drives every write tool against a mocked API, captures the bodies it
 // really sends, and compares their fields with the official OVH schema (extracted 2026-11-29).
-import { assert, cfgWith, client, done, mockFetch, on, sent } from "./helpers.js";
+import { assert, cfgWith, client, done, mockFetch, on, orderGuardReads, sent } from "./helpers.js";
 
 /** Official request-body fields per path pattern, from eu.api.ovh.com/1.0/{order,cloud,vps}.json. */
 const OFFICIAL: Array<{ path: RegExp; label: string; fields: string[]; required: string[] }> = [
@@ -34,7 +34,8 @@ mockFetch([
   ]),
   on("POST", `/order/cart/${CART}/vps/options`, { itemId: 8 }),
   on("GET", `/order/cart/${CART}/checkout`, { prices: { withTax: { value: 27.95, currencyCode: "EUR" }, withoutTax: { value: 23.49 } }, details: [{ description: "VPS", detailType: "DURATION", totalPrice: { value: 23.49 } }, { description: "Backup", detailType: "DURATION", totalPrice: { value: 1 } }, { description: "Gift", detailType: "GIFT", totalPrice: { value: -1 } }] }),
-  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote" }),
+  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote", items: [7] }),
+  ...orderGuardReads(CART),
   on("POST", `/order/cart/${CART}/checkout`, { orderId: 1 }),
   on("POST", /^\/order\/upgrade\/vps\//, { order: { orderId: 2 } }),
   on("POST", "/cloud/project/p/instance", { id: "i" }),

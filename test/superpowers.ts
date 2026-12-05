@@ -9,7 +9,7 @@ import { ANNOTATIONS } from "../src/tools/annotate.js";
 import { planDns, planId } from "../src/tools/ops.js";
 import { detectAnomalies, renewalRisk } from "../src/tools/finops.js";
 import { pct } from "../src/tools/cloud-more.js";
-import { assert, cfgWith, client, done, mockFetch, on, sent } from "./helpers.js";
+import { assert, cfgWith, client, done, mockFetch, on, orderGuardReads, sent } from "./helpers.js";
 import type { OvhConfig } from "../src/config.js";
 
 const json = (t: string) => JSON.parse(t.split("\n")[0]!) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -285,13 +285,14 @@ const upDecline = await elicitingClient(billedCfg, "decline");
 const up = await upDecline.call("vps_upgrade", { service_name: "v", plan_code: "p", confirm: true });
 assert("vps_upgrade asks the person with the price, and a decline orders nothing", up.isError && up.text.includes("declined") && upDecline.question().includes("12.00 EUR with tax") && posts(/upgrade/).length === 0);
 mockFetch([
-  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote" }),
+  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote", items: [7] }),
+  ...orderGuardReads(CART),
   on("GET", `/order/cart/${CART}/checkout`, { prices: {} }),
   on("POST", `/order/cart/${CART}/checkout`, { orderId: 1 }),
 ]);
 const noPrice = await billed.call("vps_order", { cart_id: CART, expected_total: 0, confirm: true });
 assert("a cart with no price is never ordered", noPrice.isError && noPrice.text.includes("no price") && posts(/checkout$/).length === 0);
-mockFetch([on("POST", `/order/cart/${CART}/checkout`, { orderId: 1 })]);
+mockFetch([on("GET", `/order/cart/${CART}`, { cartId: CART, items: [7] }), ...orderGuardReads(CART), on("POST", `/order/cart/${CART}/checkout`, { orderId: 1 })]);
 const rawDecline = await (await elicitingClient(billedCfg, "decline")).call("ovh_request", { method: "POST", path: `/order/cart/${CART}/checkout`, body: {}, confirm: true });
 assert("a raw billed ovh_request also asks the person, and a decline sends nothing", rawDecline.isError && rawDecline.text.includes("declined") && posts(/checkout$/).length === 0);
 mockFetch([on("POST", /\/instance$/, { id: "i" }), on("GET", /\/flavor\//, { name: "b3-8", planCodes: {} }), on("GET", "/order/catalog/public/cloud", { addons: [] })]);
@@ -302,7 +303,8 @@ const priced = await elicitingClient(billedCfg, "decline");
 await priced.call("cloud_create_instance", { project: "p", name: "w", flavor_id: "f", image_id: "i", region: "GRA11", confirm: true });
 assert("a confirmed instance create puts the price in the question", priced.question().includes("0.0738 EUR per hour") && priced.question().includes("44 EUR per month"));
 mockFetch([
-  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote" }),
+  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote", items: [7] }),
+  ...orderGuardReads(CART),
   on("GET", `/order/cart/${CART}/checkout`, { prices: { withTax: { value: 27.95, currencyCode: "EUR" }, withoutTax: { value: 23.29 } } }),
   on("POST", `/order/cart/${CART}/checkout`, { orderId: 1 }),
 ]);
@@ -310,13 +312,15 @@ const declining3 = await elicitingClient(billedCfg, "decline");
 assert("vps_order asks the person and a decline places no order", (await declining3.call("vps_order", { cart_id: CART, expected_total: 27.95, confirm: true })).text.includes("declined") && posts(/checkout$/).length === 0);
 let price = 27.95;
 mockFetch([
-  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote" }),
+  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote", items: [7] }),
+  ...orderGuardReads(CART),
   on("GET", `/order/cart/${CART}/checkout`, () => { const p = price; price = 999.99; return { prices: { withTax: { value: p, currencyCode: "EUR" }, withoutTax: { value: p } } }; }),
   on("POST", `/order/cart/${CART}/checkout`, { orderId: 1 }),
 ]);
 let deciding = false;
 mockFetch([
-  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote" }),
+  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote", items: [7] }),
+  ...orderGuardReads(CART),
   on("GET", `/order/cart/${CART}/checkout`, () => ({ prices: { withTax: { value: deciding ? 999.99 : 27.95, currencyCode: "EUR" }, withoutTax: { value: 1 } } })),
   on("POST", `/order/cart/${CART}/checkout`, { orderId: 1 }),
 ]);
@@ -333,7 +337,8 @@ const raced = (await slow.callTool({ name: "vps_order", arguments: { cart_id: CA
 const racedText = raced.content.map((x) => x.text).join("\n");
 assert("vps_order rechecks the price after the person answers and refuses a change", !!raced.isError && racedText.includes("999.99") && posts(/checkout$/).length === 0);
 mockFetch([
-  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote" }),
+  on("GET", `/order/cart/${CART}`, { cartId: CART, description: "ovh-mcp quote", items: [7] }),
+  ...orderGuardReads(CART),
   on("GET", `/order/cart/${CART}/checkout`, { prices: { withTax: { value: 27.95, currencyCode: "EUR" }, withoutTax: { value: 23.29 } } }),
   on("POST", `/order/cart/${CART}/checkout`, { orderId: 1 }),
 ]);

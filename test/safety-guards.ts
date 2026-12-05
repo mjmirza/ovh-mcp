@@ -3,7 +3,7 @@ import { classifyCost, classifyDestructive, normalizeCostPath } from "../src/cos
 import { normalizePath } from "../src/security.js";
 import { formatResult, resultBlocks } from "../src/format.js";
 import { DATA_FENCE } from "../src/text.js";
-import { KEYS, assert, cfgWith, client, done, mockFetch, on, sent } from "./helpers.js";
+import { KEYS, assert, cfgWith, client, done, mockFetch, on, orderGuardReads, sent } from "./helpers.js";
 
 // Classification. Every billed endpoint, in any spelling, is billed.
 for (const p of ["/order/cart/abc/checkout", "/order/upgrade/vps/vps-1.vps.ovh.net/vps-2027-model4", "/vps/x/terminate", "/vps/x/confirmTermination", "/cloud/project/p/instance", "/cloud/project/p/instance/bulk", "/me/order/12/payWithRegisteredPaymentMean", "/dedicated/server/s/terminate", "/cloud/project/p/volume"]) {
@@ -105,7 +105,8 @@ const writes = () => sent.filter((s) => s.method !== "GET");
 {
   let checkoutPosts = 0;
   mockFetch([
-    on("GET", "/order/cart/a19d3db3-0643-4dfa-b188-d079a558b07b", { cartId: "a19d3db3-0643-4dfa-b188-d079a558b07b", description: "ovh-mcp quote" }),
+    on("GET", "/order/cart/a19d3db3-0643-4dfa-b188-d079a558b07b", { cartId: "a19d3db3-0643-4dfa-b188-d079a558b07b", description: "ovh-mcp quote", items: [7] }),
+    ...orderGuardReads("a19d3db3-0643-4dfa-b188-d079a558b07b"),
     on("GET", "/order/cart/b19d3db3-0643-4dfa-b188-d079a558b07b", { cartId: "b19d3db3-0643-4dfa-b188-d079a558b07b", description: "someone else" }),
     on("GET", /\/checkout$/, { prices: { withTax: { value: 27.95, currencyCode: "EUR" }, withoutTax: { value: 23.49, currencyCode: "EUR" } } }),
     on("POST", /\/checkout$/, () => (++checkoutPosts, { orderId: 42, url: "https://www.ovh.com/cgi-bin/order/display", prices: { withTax: { value: 27.95 } } })),

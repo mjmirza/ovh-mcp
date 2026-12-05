@@ -18,7 +18,7 @@ const BY_NAME: Record<string, unknown> = {
   subsidiary: "DE", subsidiaries: ["DE", "CA", "US"], datacenter: "DE", os: "Ubuntu 24.04", name: "web-1", description: "ovh-mcp test",
   reverse: "host.example.com.", from: "2026-10-01", to: "2026-11-30", snapshot_name: "pre", target: "192.0.2.20", subdomain: "www",
   sub_domain: "www", subDomain: "www", field_type: "A", duration: "P1M", path: "/vps", public_ssh_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOvhmcp test",
-  user_data: "#cloud-config", expected_total: 1, extra_options: [], addons: {},
+  user_data: "#cloud-config", expected_total: 1, extra_options: [], addons: {}, duplicate_override_reason: "intended repeat in a test",
 };
 // Where one argument name means different things in different tools.
 const PER_TOOL: Record<string, Record<string, unknown>> = {
@@ -37,7 +37,8 @@ const RAW_ROUTE: Record<string, Record<string, unknown>> = {
   "v1 DELETE": { path: `/vps/${SVC}/snapshot`, body: undefined },
 };
 // Refusals the tools are meant to give with these inputs. Anything else that errors fails the suite.
-const EXPECTED_ERRORS: Array<[string, RegExp]> = [];
+// vps_order runs once per argument set on one cart, so every call after the first is a reused cart.
+const EXPECTED_ERRORS: Array<[string, RegExp]> = [["vps_order", /^DUPLICATE GUARD\. Cart \S+ was already checked out/]];
 
 function valueFor(name: string, s: Schema = {}): unknown {
   if (name === "confirm") return true;
