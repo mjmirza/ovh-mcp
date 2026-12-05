@@ -5,7 +5,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { OvhConfig } from "../config.js";
 import { ovhRequest } from "../http.js";
 import { seg } from "../security.js";
-import { BILLED_OFF_MSG, HUMAN_DECLINED, READ_ONLY_MSG, askHuman, fail, guard, subsidiary, subsidiaryArg, text } from "./common.js";
+import { checkOrder, markSent, releaseCart, reserveCart } from "../order-guard.js";
+import { BILLED_OFF_MSG, HUMAN_DECLINED, READ_ONLY_MSG, askHuman, fail, guard, overrideArg, subsidiary, subsidiaryArg, text } from "./common.js";
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -182,13 +183,14 @@ export function registerVpsOrderTools(server: McpServer, cfg: OvhConfig): void {
     {
       title: "Order a VPS",
       description:
-        "Place the order in a cart built by vps_quote. Billed. Needs OVH_MCP_ALLOW_BILLED=1, confirm true, and expected_total equal to the fresh checkout price with tax, so a changed price is never ordered. " +
+        "Place the order in a cart built by vps_quote. Billed. Needs OVH_MCP_ALLOW_BILLED=1, confirm true, and expected_total equal to the fresh checkout price with tax, so a changed price is never ordered. Refuses a reused cart, no stock, or a repeat of a recent order. " +
         "The order is created unpaid unless auto_pay is true; pay it at the returned url.",
       inputSchema: {
         cart_id: z.string().regex(/^[0-9a-f-]{36}$/i).describe("The cartId from vps_quote."),
         expected_total: z.number().nonnegative().describe("The withTax total vps_quote returned."),
         auto_pay: z.boolean().optional().describe("Pay with your preferred payment method right away. Default false."),
         confirm: z.boolean().optional().describe("Must be true. This places a real, billed order."),
+        duplicate_override_reason: overrideArg,
       },
     },
     async (a) => {
@@ -206,18 +208,39 @@ export function registerVpsOrderTools(server: McpServer, cfg: OvhConfig): void {
         }
         const refused = guard(cfg, { method: "POST", path: `/order/cart/${c}/checkout`, confirm: a.confirm, label: `Ordering cart ${a.cart_id}`, preview: priceLine });
         if (refused) return refused;
+        const check = () => checkOrder(cfg, { cartId: a.cart_id, windowHours: cfg.duplicateWindowHours ?? 24, overrideReason: a.duplicate_override_reason, subsidiary: () => subsidiary(cfg) });
+        const blocked = await check();
+        if (blocked) return text(blocked, true);
         const asked = await askHuman(server, `Place a billed VPS order for ${fresh.withTax} ${fresh.currency} with tax?`);
         if (asked === "decline") return text(HUMAN_DECLINED, true);
-        if (asked === "accept") {
-          // The person may answer minutes later, so the price is checked again before ordering.
-          const after = priceView(await call(cfg, "GET", `/order/cart/${c}/checkout`));
-          if (after.withTax === undefined || !Number.isFinite(Number(after.withTax)) || Math.abs(Number(after.withTax) - a.expected_total) > 0.005) return text(`Refused. The price changed while you were deciding: it is now ${after.withTax} ${after.currency} with tax. Run vps_quote again.`, true);
+        // The person may answer minutes later, so stock and orders are read again.
+        const stale = asked === "accept" ? await check() : undefined;
+        if (stale) return text(stale, true);
+        // Claim first: the lock may wait, so the price read after it is the last thing before the POST.
+        const claimed = reserveCart(a.cart_id, cfg.duplicateWindowHours ?? 24, a.duplicate_override_reason);
+        if (claimed) return text(claimed, true);
+        // Nothing is sent before the POST, so any failure here frees the claim.
+        let after: Json;
+        try {
+          after = priceView(await call(cfg, "GET", `/order/cart/${c}/checkout`));
+        } catch (err) {
+          releaseCart(a.cart_id);
+          throw err;
         }
-        const order = await call(cfg, "POST", `/order/cart/${c}/checkout`, { autoPayWithPreferredPaymentMethod: a.auto_pay === true, waiveRetractationPeriod: false });
+        if (after.withTax === undefined || !Number.isFinite(Number(after.withTax)) || Math.abs(Number(after.withTax) - a.expected_total) > 0.005) {
+          releaseCart(a.cart_id, undefined);
+          return text(`Refused. The price changed before checkout: it is now ${after.withTax} ${after.currency} with tax. Nothing was ordered. Run vps_quote again.`, true);
+        }
+        const order = await call(cfg, "POST", `/order/cart/${c}/checkout`, { autoPayWithPreferredPaymentMethod: a.auto_pay === true, waiveRetractationPeriod: false }).catch((err) => {
+          releaseCart(a.cart_id, err);
+          throw err;
+        });
+        markSent(a.cart_id);
         return text({
           orderId: order.orderId,
           url: order.url,
           price: priceView(order),
+          ...(a.duplicate_override_reason ? { duplicateOverride: a.duplicate_override_reason } : {}),
           paid: a.auto_pay === true ? "auto pay requested" : "not paid yet, pay at url",
           note: "The VPS is delivered once the order is paid and processed. Watch it with billing kind orders, then vps_list.",
         });

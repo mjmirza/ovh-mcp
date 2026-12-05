@@ -18,7 +18,7 @@ const BY_NAME: Record<string, unknown> = {
   subsidiary: "DE", subsidiaries: ["DE", "CA", "US"], datacenter: "DE", os: "Ubuntu 24.04", name: "web-1", description: "ovh-mcp test",
   reverse: "host.example.com.", from: "2026-10-01", to: "2026-11-30", snapshot_name: "pre", target: "192.0.2.20", subdomain: "www",
   sub_domain: "www", subDomain: "www", field_type: "A", duration: "P1M", path: "/vps", public_ssh_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOvhmcp test",
-  user_data: "#cloud-config", expected_total: 1, extra_options: [], addons: {},
+  user_data: "#cloud-config", expected_total: 1, extra_options: [], addons: {}, duplicate_override_reason: undefined,
 };
 // Where one argument name means different things in different tools.
 const PER_TOOL: Record<string, Record<string, unknown>> = {
@@ -37,7 +37,8 @@ const RAW_ROUTE: Record<string, Record<string, unknown>> = {
   "v1 DELETE": { path: `/vps/${SVC}/snapshot`, body: undefined },
 };
 // Refusals the tools are meant to give with these inputs. Anything else that errors fails the suite.
-const EXPECTED_ERRORS: Array<[string, RegExp]> = [];
+// vps_order runs once per argument set on one cart, so every call after the first is a reused cart.
+const EXPECTED_ERRORS: Array<[string, RegExp]> = [["vps_order", /^DUPLICATE GUARD\. Cart \S+ was already claimed for checkout/]];
 
 function valueFor(name: string, s: Schema = {}): unknown {
   if (name === "confirm") return true;
@@ -88,6 +89,10 @@ const LIST_IDS: Array<[RegExp, unknown]> = [
   [/^\/vps$/, ["vps-ab12cd34.vps.ovh.net"]], [/\/disks$/, [1]], [/\/images\/available$/, [UUID]], [/^\/me\/sshKey$/, ["key1"]],
   [/^\/cloud\/project$/, ["0123456789abcdef0123456789abcdef"]], [/^\/auth\/currentCredential$/, ALL_RIGHTS],
   [/^\/order\/cart\/[^/]+$/, { cartId: CART, description: "ovh-mcp quote", items: [7] }],
+  [/^\/order\/cart\/[^/]+\/item\/7$/, { itemId: 7, productId: "vps", settings: { planCode: "vps-2025-model1" }, configurations: [1] }],
+  [/^\/order\/cart\/[^/]+\/item\/7\/configuration\/1$/, { id: 1, label: "vps_datacenter", value: "DE" }],
+  [/^\/me$/, { nichandle: "ab12345-ovh", ovhSubsidiary: "DE" }],
+  [/^\/vps\/order\/rule\/datacenter$/, { datacenters: [{ datacenter: "DE", status: "available" }] }],
   [/^\/order\/cart\/[^/]+\/checkout$/, { prices: { withTax: { value: 1, currencyCode: "EUR" }, withoutTax: { value: 0.84, currencyCode: "EUR" }, tax: { value: 0.16 } } }],
   [/^\/$/, { apis: [] }], [/^\/[A-Za-z/]+\.json$/, { apis: [], models: {} }],
 ];
@@ -130,6 +135,7 @@ assert(`no unexpected tool error${errored.length ? ":\n  " + errored.join("\n  "
 assert(`the calls built requests (${sent.length}, of which ${writes} writes)`, sent.length > 0 && writes > 0);
 const methodsOn = (re: RegExp) => new Set(sent.filter((r) => re.test(r.path)).map((r) => r.method));
 assert("ip_reverse reached GET, POST and DELETE", ["GET", "POST", "DELETE"].every((m) => methodsOn(/^\/ip\/[^/]+\/reverse/).has(m)));
+assert("vps_order ran the guard's cart, stock and order-history reads", sent.some((r) => r.method === "GET" && /\/item\/7\/configuration\/1$/.test(r.path)) && sent.some((r) => r.method === "GET" && r.path === "/me/order") && sent.some((r) => r.method === "GET" && r.path === "/vps/order/rule/datacenter" && new URL(r.url).searchParams.get("planCode") === "vps-2025-model1"));
 assert("vps_quote built the whole cart, and vps_order reached checkout", methodsOn(/\/item\/7\/configuration$/).has("POST") && methodsOn(/\/checkout$/).has("POST"));
 assert("cloud_delete_instance sent its DELETE", methodsOn(/\/instance\/[^/]+$/).has("DELETE"));
 const dnsTypes = new Set(sent.filter((r) => r.method === "POST" && /\/domain\/zone\/[^/]+\/record$/.test(r.path)).map((r) => JSON.parse(r.body).fieldType));

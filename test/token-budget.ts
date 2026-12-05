@@ -34,8 +34,9 @@ const leanChars = JSON.stringify(lean).length;
 process.stdout.write(`tools=${tools.length} list=${fullChars} chars (about ${Math.round(fullChars / 4)} tokens). lean: tools=${lean.length} list=${leanChars} chars\n`);
 // Budgets sit just above the measured size, so growth fails here first. Lower them, never raise casually.
 // 2026-11-29: raised for 22 new tools and MCP annotations on every tool (about 100 chars each).
-assert("full tool list stays under 51500 chars", fullChars < 51500);
-assert("lean tool list stays under 18900 chars", leanChars < 18900);
+// 2026-12-05: raised for duplicate_override_reason on vps_order and ovh_request (about 300 chars).
+assert("full tool list stays under 51800 chars", fullChars < 51800);
+assert("lean tool list stays under 19050 chars", leanChars < 19050);
 assert("lean keeps tool_search so an agent can find the rest", lean.some((t) => t.name === "tool_search"));
 assert("lean keeps request, quote, order, the guarded writes and the insight tools", ["ovh_request", "vps_quote", "vps_order", "cloud_create_instance", "cloud_delete_instance", "contribute_or_report", "infra_map", "infra_audit", "spend_history"].every((n) => lean.some((t) => t.name === n)));
 assert("lean drops the typed read shortcuts", !lean.some((t) => t.name === "vps_list"));
