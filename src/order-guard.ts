@@ -1,5 +1,6 @@
 // Duplicate-order and stock guard. Runs right before a cart checkout, reads OVHcloud only, and keeps
 // each claimed cart in a local file. Refuses a repeat order, a reused cart, or an out-of-stock item.
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -118,6 +119,9 @@ function validEntry(e: Json): boolean {
   return text(e?.account) && text(e.cartId) && ok(e.created) && ok(e.expires) && e.expires > e.created && e.expires - e.created <= MAX_WINDOW_HOURS * HOUR + 60e3 && (e.sent === undefined || typeof e.sent === "boolean") && Array.isArray(e.lines) && e.lines.length > 0 && e.lines.every(isShape);
 }
 
+/** Another live owner holds the reservation lock. */
+class StoreLocked extends Error {}
+
 /** A damaged reservation file. Retrying does not help until the named entry is repaired. */
 class BadStore extends BadData {}
 
@@ -195,9 +199,30 @@ const alive = (pid: number) => {
 // Boot time in minutes, so a lock from before a reboot is never mistaken for a live owner with a reused pid.
 const bootMinute = () => Math.round((Date.now() - os.uptime() * 1000) / 60e3);
 
+/** When a process started, in ms. Linux reads /proc, macOS asks ps. Undefined when it cannot be read. */
+function startOf(pid: number): number | undefined {
+  try {
+    if (process.platform === "linux") {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+      const btime = Number(/^btime (\d+)$/m.exec(fs.readFileSync("/proc/stat", "utf8"))?.[1]);
+      // /proc reports start in USER_HZ ticks, which the Linux ABI fixes at 100 per second.
+      const at = btime * 1000 + ticks * 10;
+      return Number.isFinite(at) ? at : undefined;
+    }
+    const at = Date.parse(spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 }).stdout.trim());
+    return Number.isFinite(at) ? at : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// A start time this far from the recorded one belongs to a different process that reused the pid.
+const START_TOLERANCE_MS = 3000;
+
 /**
- * A local lock is abandoned when its pid is ours (our sections are synchronous), its pid is dead, or it predates
- * the last boot. A live local owner is never taken over, however old. Another host's after 10 minutes.
+ * A local lock is abandoned when its pid is ours, its pid is dead, it predates the last boot, or the pid now
+ * belongs to a process that started at another time. Unknown start times wait 10 minutes, like another host.
  */
 function stealable(raw: string, mtime: number): boolean {
   let owner: Json | undefined;
@@ -209,7 +234,10 @@ function stealable(raw: string, mtime: number): boolean {
   const age = Date.now() - mtime;
   if (!owner || !isId(owner.pid) || !text(owner.host) || owner.host !== os.hostname()) return age > FOREIGN_LOCK_STALE_MS;
   if (owner.pid === process.pid || !alive(owner.pid)) return true;
-  return typeof owner.boot === "number" && Math.abs(owner.boot - bootMinute()) > 2;
+  if (typeof owner.boot === "number" && Math.abs(owner.boot - bootMinute()) > 2) return true;
+  const started = typeof owner.started === "number" ? startOf(owner.pid) : undefined;
+  if (started === undefined) return age > FOREIGN_LOCK_STALE_MS;
+  return Math.abs(started - owner.started) > START_TOLERANCE_MS;
 }
 
 /**
@@ -218,7 +246,7 @@ function stealable(raw: string, mtime: number): boolean {
  */
 function locked<T>(fn: (owned: () => void) => T): T {
   fs.mkdirSync(path.dirname(lockFile()), { recursive: true, mode: 0o700 });
-  const token = JSON.stringify({ pid: process.pid, host: os.hostname(), boot: bootMinute(), id: randomBytes(8).toString("hex") });
+  const token = JSON.stringify({ pid: process.pid, host: os.hostname(), boot: bootMinute(), started: Math.round(Date.now() - process.uptime() * 1000), id: randomBytes(8).toString("hex") });
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
@@ -229,7 +257,7 @@ function locked<T>(fn: (owned: () => void) => T): T {
       const seen = lockToken();
       const mtime = fs.statSync(lockFile(), { throwIfNoEntry: false })?.mtimeMs;
       if (seen !== undefined && mtime !== undefined && stealable(seen, mtime)) steal(seen);
-      else if (Date.now() > deadline) throw new Error("reservation store is locked");
+      else if (Date.now() > deadline) throw new StoreLocked();
       else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
   }
@@ -244,7 +272,9 @@ function locked<T>(fn: (owned: () => void) => T): T {
 }
 
 const storeTrouble = (err: unknown) =>
-  err instanceof BadStore
+  err instanceof StoreLocked
+    ? `Refused. Another ovh-mcp process holds the order reservation lock ${lockFile()}, so this checkout cannot be recorded. ${NOTHING} If no ovh-mcp process is running, the lock is left over from a crash. Delete only that .lock file, then order again.`
+    : err instanceof BadStore
     ? `Refused. The order reservations in ${storeFile()} are damaged, ${err.message}, so a repeat purchase cannot be ruled out. ${NOTHING} A checkout may still be pending, so check billing kind orders (GET /me/order). This refusal repeats until that entry is repaired.`
     : `Refused. The order reservations in ${storeFile()} could not be read or written, so a repeat purchase cannot be ruled out. ${NOTHING} A checkout may still be pending, so check billing kind orders (GET /me/order) before ordering again, then retry in a minute.`;
 const reusedCart = (cartId: string) => `DUPLICATE GUARD. Cart ${cartId} was already claimed for checkout from this account. The checkout may or may not have been sent. ${NOTHING} Check billing kind orders (GET /me/order) before building a new cart.`;
@@ -258,7 +288,8 @@ function twinsOf(entries: Entry[], account: string, cartId: string, lines: Order
 /** With an override, only an unsent claim not yet cleared against /me/order blocks. */
 function twinIn(entries: Entry[], account: string, cartId: string, lines: OrderShape[], windowHours: number, overridden: boolean, cleared: Set<string> = new Set()): string | undefined {
   const now = Date.now();
-  const twin = twinsOf(entries, account, cartId, lines, windowHours, overridden, cleared)[0];
+  // The youngest blocking claim decides when an override can pass, so it is the one reported.
+  const twin = twinsOf(entries, account, cartId, lines, windowHours, overridden, cleared).sort((a, b) => b.created - a.created)[0];
   if (!twin) return undefined;
   const age = Math.max(0, Math.round((now - twin.created) / HOUR));
   const from = new Date(twin.created + UNSENT_RESOLVE_MS).toISOString();
@@ -503,13 +534,13 @@ export async function checkOrder(cfg: OvhConfig, o: OrderCheck): Promise<string 
   }
 
   const overridden = !!o.overrideReason;
-  const unsent = overridden ? twinsOf(entries, account, o.cartId, lines, o.windowHours, true) : [];
+  const oldEnough = overridden ? twinsOf(entries, account, o.cartId, lines, o.windowHours, true).filter((e) => Date.now() - e.created >= UNSENT_RESOLVE_MS) : [];
   let cleared = new Set<string>();
-  if (unsent.length && unsent.every((e) => Date.now() - e.created >= UNSENT_RESOLVE_MS)) {
+  if (oldEnough.length) {
     // A readable /me/order settles an old unsent claim. A matching order means it went through, which the override accepts.
     try {
       await recentOrders(cfg, new Date(Date.now() - o.windowHours * HOUR));
-      cleared = new Set(unsent.map((e) => e.cartId));
+      cleared = new Set(oldEnough.map((e) => e.cartId));
     } catch {
       /* unreadable history leaves the claim blocking */
     }

@@ -669,7 +669,7 @@ for (const [label, fail] of [["a 503", { status: 503, body: { message: "down" } 
   assert("a live local owner is kept however long it holds the lock", typeof held === "string" && existsSync(LOCK) && readFileSync(LOCK, "utf8").includes('"stuck"'));
   mockFetch([]);
   writeFileSync(LOCK, JSON.stringify({ pid: 1, host: hostname(), boot: BOOT - 3, id: "container-pid-1-before-restart" }));
-  assert("a PID 1 lock from before a container restart is taken over by the boot minute", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
+  assert("a PID 1 lock from before a host reboot is taken over by the boot minute", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
 }
 {
   mockFetch([]);
@@ -736,11 +736,59 @@ for (const [tool, args] of [["vps_order", order], ["ovh_request", { method: "POS
   unsent(20);
   c = await client(billed);
   r = await c.call("vps_order", { ...order, ...reason });
-  assert("an unsent claim 20 min old still refuses when /me/order cannot be read", r.isError && checkouts() === 0);
+  assert("an unsent claim 20 min old still refuses when /me/order cannot be read", r.isError && r.text.includes("DUPLICATE GUARD") && r.text.includes("once /me/order can be read") && checkouts() === 0);
   await c.close();
   mockFetch([]);
   unsent(20);
   assert("the claim layer alone never passes an unsent twin, even with an override", (claimOrder(ACCOUNT, CART, [vpsLine], 24, "a second node on purpose") ?? "").includes("DUPLICATE GUARD"));
+}
+
+// Container restarts, a stuck lock's advice, several unsent twins, and a matching order with an override.
+{
+  const LOCK = `${ACCOUNT_STORE()}.lock`;
+  const BOOT = Math.round((Date.now() - uptime() * 1000) / 60e3);
+  const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"]);
+  await new Promise((done) => setTimeout(done, 300));
+  const realStart = Date.parse(spawnSync("ps", ["-o", "lstart=", "-p", String(sleeper.pid)], { encoding: "utf8" }).stdout.trim());
+  mockFetch([]);
+  writeFileSync(LOCK, JSON.stringify({ pid: sleeper.pid, host: hostname(), boot: BOOT, started: realStart - HOUR, id: "killed-owner" }));
+  assert("a container restart that reused the owner's pid (same boot, other start time) is taken over", claimOrder(ACCOUNT, CART, [vpsLine], 24) === undefined);
+  mockFetch([]);
+  writeFileSync(LOCK, JSON.stringify({ pid: sleeper.pid, host: hostname(), boot: BOOT, started: realStart, id: "live-owner" }));
+  const held = claimOrder(ACCOUNT, CART, [vpsLine], 24) ?? "";
+  assert("a live owner whose start time matches is kept", existsSync(LOCK) && readFileSync(LOCK, "utf8").includes("live-owner"));
+  assert("a held lock's refusal names the lock file and how to clear it, not a retry", held.includes(LOCK) && /no ovh-mcp process is running/i.test(held) && !/retry in a minute/i.test(held));
+  sleeper.kill();
+}
+{
+  const reason = { duplicate_override_reason: "a second node on purpose, for the test" };
+  const at = (minutesAgo: number) => Date.now() - minutesAgo * 60e3;
+  mockFetch([...vpsCart(), ...history([])]);
+  writeEntries([
+    { account: ACCOUNT, cartId: "older", created: at(20), expires: Date.now() + 700 * HOUR, lines: [vpsLine] },
+    { account: ACCOUNT, cartId: "younger", created: at(5), expires: Date.now() + 700 * HOUR, lines: [vpsLine] },
+  ]);
+  let c = await client(billed);
+  let r = await c.call("vps_order", { ...order, ...reason });
+  const when = new Date(at(5) + 15 * 60e3).toISOString().slice(0, 15);
+  assert("with two unsent twins the old one is cleared and the young one is reported with its time", r.isError && r.text.includes("younger") && !r.text.includes("older") && r.text.includes(when) && checkouts() === 0);
+  assert("the old twin was settled against /me/order in that call", sent.some((q) => q.path === "/me/order"));
+  await c.close();
+  mockFetch([...vpsCart(), ...history([])]);
+  writeEntries([
+    { account: ACCOUNT, cartId: "ten", created: at(10), expires: Date.now() + 700 * HOUR, lines: [vpsLine] },
+    { account: ACCOUNT, cartId: "five", created: at(5), expires: Date.now() + 700 * HOUR, lines: [vpsLine] },
+  ]);
+  c = await client(billed);
+  r = await c.call("vps_order", { ...order, ...reason });
+  assert("of two young unsent twins the youngest is reported, since it decides when the override works", r.isError && r.text.includes("cart five") && r.text.includes(new Date(at(5) + 15 * 60e3).toISOString().slice(0, 15)));
+  await c.close();
+  mockFetch([...vpsCart(), ...history([vpsPast(0.3)])]);
+  writeEntries([{ account: ACCOUNT, cartId: "earlier", created: at(20), expires: Date.now() + 700 * HOUR, lines: [vpsLine] }]);
+  c = await client(billed);
+  r = await c.call("vps_order", { ...order, ...reason });
+  assert("an override passes an old unsent claim when /me/order shows the matching order went through", !r.isError && checkouts() === 1);
+  await c.close();
 }
 
 done("order-guard");
